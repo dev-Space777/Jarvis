@@ -52,6 +52,21 @@ public class Main {
             Path filePath = Paths.get("static" + path);
 
             if (Files.exists(filePath)) {
+                // Explicitly set the MIME type so Chrome allows CSS and JS to run
+                String contentType = "text/plain";
+                if (path.endsWith(".html"))
+                    contentType = "text/html";
+                else if (path.endsWith(".css"))
+                    contentType = "text/css";
+                else if (path.endsWith(".js"))
+                    contentType = "application/javascript";
+                else if (path.endsWith(".png"))
+                    contentType = "image/png";
+                else if (path.endsWith(".svg"))
+                    contentType = "image/svg+xml";
+
+                exchange.getResponseHeaders().set("Content-Type", contentType);
+
                 byte[] bytes = Files.readAllBytes(filePath);
                 exchange.sendResponseHeaders(200, bytes.length);
                 OutputStream os = exchange.getResponseBody();

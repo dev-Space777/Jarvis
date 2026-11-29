@@ -1,16 +1,12 @@
 /**
  * Reusable Add Assignment form component.
  * Renders fields for Subject, Title, Due Date (YYYY-MM-DD, no past dates),
- * and Difficulty Level (1-5, matching the Java backend), validates before
- * submit, and invokes onCreate.
+ * and Difficulty Level (integer 1-5, matching the Java backend), validates
+ * before submit, and invokes onCreate with a backend-ready payload.
  *
- * Difficulty vs. priority:
- *   - The form collects difficulty on the backend's 1-5 scale.
- *   - The dashboard displays priority on a 1-10 scale.
- *   - `difficultyToPriorityScore()` gives a clean 1-5 -> 2-10 estimate
- *     (difficulty x 2) that is included in the payload as `priority_score`.
- *     The authoritative score shown after creation comes from the Java
- *     backend (urgency + difficulty), see README.md.
+ * The Java backend expects POST /api/assignments with
+ *   { subject, title, dueDate, difficultyLevel }
+ * and calculates the priority score itself.
  */
 
 export const DIFFICULTY_MIN = 1;
@@ -25,14 +21,21 @@ const DIFFICULTY_OPTIONS = [
 ];
 
 /**
- * Map a backend difficulty (1-5) onto the dashboard's 1-10 priority scale.
- * 1 -> 2, 2 -> 4, 3 -> 6, 4 -> 8, 5 -> 10
+ * Build the request body for the Java backend.
+ * `dueDate` / `difficultyLevel` are the fields the backend reads. The
+ * snake_case twins (`due_date`, `difficulty_level`) are included only so a
+ * JarvisApiService that maps from the older snake_case shape keeps working.
  */
-export function difficultyToPriorityScore(difficulty) {
-  const n = Number(difficulty);
-  if (!Number.isInteger(n)) return null;
-  const clamped = Math.max(DIFFICULTY_MIN, Math.min(DIFFICULTY_MAX, n));
-  return clamped * 2;
+export function toBackendPayload({ subject, title, due_date, difficulty_level }) {
+  const difficultyLevel = Number(difficulty_level);
+  return {
+    subject,
+    title,
+    dueDate: due_date,
+    difficultyLevel,
+    due_date,
+    difficulty_level: difficultyLevel,
+  };
 }
 
 export function isValidIsoDate(value) {
@@ -83,14 +86,12 @@ export function validateAssignmentFormValues(values, todayIso) {
   return {
     valid: Object.keys(errors).length === 0,
     errors,
-    data: {
+    data: toBackendPayload({
       subject,
       title,
       due_date: dueDate,
-      difficulty_level: difficultyNum,                              // 1-5 (sent to Java as difficultyLevel)
-      priority_score: difficultyToPriorityScore(difficultyNum),     // 2-10 display estimate
-      status: "Not Started",
-    },
+      difficulty_level: difficultyNum,
+    }),
   };
 }
 
@@ -102,12 +103,7 @@ export function mountAddAssignmentForm(container, { getTodayIsoDate, onCreate, o
   const today = getTodayIsoDate();
 
   container.innerHTML = `
-    <div class="add-form-header">
-      <div>
-        <h2 class="add-form-title">New Assignment</h2>
-        <p class="add-form-subtitle">Difficulty (1–5) is sent to the backend, which calculates the Priority Score (shown as 1–10).</p>
-      </div>
-    </div>
+    <p class="add-form-subtitle">Pick a difficulty from 1 to 5. JARVIS works out the priority score from it and the due date.</p>
     <form id="addAssignmentForm" class="add-form" novalidate>
       <div class="add-form-grid">
         <div class="field-group" data-field="subject">
@@ -129,7 +125,7 @@ export function mountAddAssignmentForm(container, { getTodayIsoDate, onCreate, o
         <div class="field-group" data-field="due_date">
           <label class="field" for="formDueDate">
             <span>Due Date *</span>
-            <input id="formDueDate" name="due_date" type="date" min="${today}" pattern="\\d{4}-\\d{2}-\\d{2}" required>
+            <input id="formDueDate" name="due_date" type="date" min="${today}" required>
           </label>
           <span class="field-error" id="err-due_date" role="alert"></span>
         </div>
@@ -146,8 +142,8 @@ export function mountAddAssignmentForm(container, { getTodayIsoDate, onCreate, o
         </div>
 
         <div class="add-form-submit">
-          <button id="addFormSubmitBtn" class="btn btn-primary" type="submit">+ Add</button>
-          <button id="addFormResetBtn" class="btn btn-ghost" type="button">Clear</button>
+          <button id="addFormSubmitBtn" class="btn btn-primary" type="submit">Add assignment</button>
+          <button id="addFormResetBtn" class="btn btn-quiet" type="button">Clear</button>
         </div>
       </div>
     </form>
@@ -169,6 +165,7 @@ export function mountAddAssignmentForm(container, { getTodayIsoDate, onCreate, o
     difficulty_level: difficultySelect,
   };
 
+  // Keep the date picker's min equal to today (also covers a page left open past midnight).
   function syncMinDate() {
     dueDateInput.min = getTodayIsoDate();
   }
@@ -209,6 +206,14 @@ export function mountAddAssignmentForm(container, { getTodayIsoDate, onCreate, o
       syncMinDate();
       clearFieldError(name);
     });
+  });
+
+  // Typed or pasted past dates are rejected immediately, not only on submit.
+  dueDateInput.addEventListener("change", () => {
+    const value = dueDateInput.value;
+    if (value && value < getTodayIsoDate()) {
+      applyErrors({ due_date: `Due Date cannot be before today (${getTodayIsoDate()}).` });
+    }
   });
 
   resetBtn.addEventListener("click", () => {
@@ -261,8 +266,7 @@ export function mountAddAssignmentForm(container, { getTodayIsoDate, onCreate, o
   return {
     focus() {
       syncMinDate();
-      container.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      subjectInput.focus();
+      subjectInput.focus({ preventScroll: true });
     },
     syncMinDate,
   };

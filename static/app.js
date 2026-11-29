@@ -1,818 +1,728 @@
-import { mountAddAssignmentForm } from "./components/AddAssignmentForm.js";
+import { mountAddAssignmentForm, toBackendPayload } from "./components/AddAssignmentForm.js";
 import { JarvisApiService, BackendError } from "./services/JarvisApiService.js";
 
-/** Base URL of the Jarvis Java HTTP backend. */
+/**
+ * Shared script for every JARVIS page (index, view, edit, add).
+ * Each page sets <body data-page="home|view|edit|add">.
+ * The app is permanently dark-mode — no theme switching.
+ *
+ * Backend contract (Java, http://localhost:8080):
+ *   GET    /api/assignments
+ *   POST   /api/assignments            { subject, title, dueDate, difficultyLevel }
+ *   PATCH  /api/assignments/{id}/complete
+ *   DELETE /api/assignments/{id}
+ *
+ * Offline → silent fallback to 5 demo assignments in localStorage.
+ */
+
 const API_BASE_URL = "http://localhost:8080";
+const api          = new JarvisApiService(API_BASE_URL);
 
-/** Shared API client. api.loadingState drives the loading UI below. */
-const api = new JarvisApiService(API_BASE_URL);
-
-/** Java priorityScore (0.0 – 1.0+) -> dashboard scale (1 – 10). */
 const JAVA_SCORE_TO_UI_SCALE = 10;
-
-const OFFLINE_MESSAGE =
-  `Jarvis backend is offline: the Java HTTP server isn't responding at ${API_BASE_URL}. ` +
-  "Start it, then press Refresh.";
-const TIMEOUT_MESSAGE =
-  `Jarvis backend at ${API_BASE_URL} timed out. It may still be starting up. Try again in a moment.`;
+const DEMO_KEY    = "jarvisDemoAssignments";
+const PAGE        = document.body.dataset.page || "home";
+const STATUSES    = ["Not Started", "In Progress", "Completed"];
+const DIFFICULTIES = [
+  ["1", "1 – Very Easy"], ["2", "2 – Easy"],    ["3", "3 – Moderate"],
+  ["4", "4 – Hard"],      ["5", "5 – Challenging"],
+];
 
 const state = {
-  assignments: [],
-  search: "",
-  subject: "all",
-  status: "all",
-  priority: "all",
-  sortKey: "priority_score",
-  sortDir: "desc",
-  viewMode: "table",
-  backendOnline: null, // null = unknown yet, true = reachable, false = offline
+  assignments    : [],
+  search         : "",
+  subject        : "all",
+  status         : "all",
+  priority       : "all",
+  sortKey        : "priority_score",
+  sortDir        : "desc",
+  expandedId     : null,
+  editExpandedId : null,
+  editSearch     : "",
+  editStatus     : "all",
+  demo           : false,
 };
 
-const els = {
-  tbody: document.getElementById("assignmentsBody"),
-  tableWrapper: document.getElementById("tableWrapper"),
-  emptyState: document.getElementById("emptyState"),
-  searchInput: document.getElementById("searchInput"),
-  subjectFilter: document.getElementById("subjectFilter"),
-  statusFilter: document.getElementById("statusFilter"),
-  priorityFilter: document.getElementById("priorityFilter"),
-  clearFiltersBtn: document.getElementById("clearFiltersBtn"),
-  emptyResetBtn: document.getElementById("emptyResetBtn"),
-  emptyAddBtn: document.getElementById("emptyAddBtn"),
-  visibleCountLabel: document.getElementById("visibleCountLabel"),
-  backendStatus: document.getElementById("backendStatus"),
-  refreshBtn: document.getElementById("refreshBtn"),
-  importJsonBtn: document.getElementById("importJsonBtn"),
-  addAssignmentBtn: document.getElementById("addAssignmentBtn"),
-  themeToggleBtn: document.getElementById("themeToggleBtn"),
-  tableViewBtn: document.getElementById("tableViewBtn"),
-  gridViewBtn: document.getElementById("gridViewBtn"),
-  kpiTotal: document.getElementById("kpiTotal"),
-  kpiOverdue: document.getElementById("kpiOverdue"),
-  kpiHighPriority: document.getElementById("kpiHighPriority"),
-  kpiPending: document.getElementById("kpiPending"),
-  kpiCompleted: document.getElementById("kpiCompleted"),
-  addAssignmentMount: document.getElementById("addAssignmentMount"),
-  jsonModal: document.getElementById("jsonModal"),
-  jsonForm: document.getElementById("jsonImportForm"),
-  jsonTextarea: document.getElementById("jsonTextarea"),
-  jsonErrorMsg: document.getElementById("jsonErrorMsg"),
-  toastContainer: document.getElementById("toastContainer"),
-};
+const page = { render() {} };
+const $    = id => document.getElementById(id);
+const els  = {};
 
-// The Refresh button is "<svg> Refresh". Remember its text node so we can swap
-// the label to "Syncing..." without destroying the icon.
-const refreshLabelNode = Array.from(els.refreshBtn.childNodes)
-  .reverse()
-  .find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
-const refreshLabelDefault = refreshLabelNode ? refreshLabelNode.textContent : "";
+/* ----------------------------------------------------------------
+   SHARED CHROME: arc reactor symbol + slim navbar (no toggle)
+   ---------------------------------------------------------------- */
+function mountChrome() {
+  const host = $("chrome");
+  if (!host) return;
+  host.innerHTML = `
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="arcReactor" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+        <circle cx="12" cy="12" r="7.9"  fill="none" stroke="currentColor" stroke-width="2.6"
+                stroke-dasharray="3.5 1.46" opacity=".85"/>
+        <circle cx="12" cy="12" r="5.2"  fill="none" stroke="currentColor" stroke-width="1"/>
+        <path d="M8.2 9.3h7.6L12 15.9Z"
+              fill="currentColor" fill-opacity=".28"
+              stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
+        <path d="M10.2 10.5h3.6L12 13.6Z" fill="currentColor"/>
+      </symbol>
+    </svg>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="index.html" aria-label="JARVIS home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="24" height="24"><use href="#arcReactor"/></svg>
+          </span>
+          <span class="brand-name">JARVIS</span>
+        </a>
+      </div>
+    </header>`;
+}
 
-/** Normalize an assignment object regardless of snake_case / camelCase backend keys. */
+/* ----------------------------------------------------------------
+   NORMALISING & DATE HELPERS
+   ---------------------------------------------------------------- */
 function normalizeItem(raw) {
-  // priority_score is already 1-10 (the service converts it). A raw Java
-  // `priorityScore` (0.0 - 1.0+) is scaled up to the dashboard's 1-10 range.
   const rawScore =
-    raw.priority_score != null
-      ? Number(raw.priority_score)
-      : raw.priorityScore != null
-        ? Number(raw.priorityScore) * JAVA_SCORE_TO_UI_SCALE
-        : raw["Priority Score"] != null
-          ? Number(raw["Priority Score"])
-          : 5;
+    raw.priority_score   != null ? Number(raw.priority_score) :
+    raw.priorityScore    != null ? Number(raw.priorityScore) * JAVA_SCORE_TO_UI_SCALE :
+    raw["Priority Score"] != null ? Number(raw["Priority Score"]) : 5;
   const clampedScore = Number.isFinite(rawScore)
-    ? Math.max(1, Math.min(10, Math.round(rawScore)))
-    : 5;
-
+    ? Math.max(1, Math.min(10, Math.round(rawScore))) : 5;
   const rawDifficulty = Number(raw.difficulty_level ?? raw.difficultyLevel);
-
-  const rawStatus = String(raw.status ?? raw.Status ?? "Not Started").trim();
-  const lowered = rawStatus.toLowerCase();
-  let normalizedStatus = "Not Started";
-  if (lowered === "completed") normalizedStatus = "Completed";
-  else if (lowered === "in progress") normalizedStatus = "In Progress";
-
+  const rawStatus = String(raw.status ?? raw.Status ?? "Not Started").trim().toLowerCase();
+  const status =
+    rawStatus === "completed"   ? "Completed"   :
+    rawStatus === "in progress" ? "In Progress" : "Not Started";
   return {
-    id: String(raw.id ?? raw.ID ?? "").trim(),
-    _jarvisId: raw._jarvisId ?? null,
-    subject: String(raw.subject ?? raw.Subject ?? "").trim(),
-    title: String(raw.title ?? raw.Title ?? "").trim(),
-    due_date: String(raw.due_date ?? raw.dueDate ?? raw["Due Date"] ?? "").trim(),
-    difficulty_level: Number.isFinite(rawDifficulty) ? rawDifficulty : null, // 1-5 (backend scale)
-    priority_score: clampedScore,                                            // 1-10 (display scale)
-    status: normalizedStatus,
+    id              : String(raw.id ?? raw.ID ?? "").trim(),
+    _jarvisId       : raw._jarvisId ?? null,
+    subject         : String(raw.subject  ?? raw.Subject  ?? "").trim(),
+    title           : String(raw.title    ?? raw.Title    ?? "").trim(),
+    due_date        : String(raw.due_date ?? raw.dueDate  ?? raw["Due Date"] ?? "").trim(),
+    difficulty_level: Number.isFinite(rawDifficulty) ? rawDifficulty : null,
+    priority_score  : clampedScore,
+    status,
   };
 }
 
-function getTodayIsoDate() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+function toIsoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+function getTodayIsoDate()   { return toIsoDate(new Date()); }
+function isoDateFromToday(n) { const d = new Date(); d.setDate(d.getDate() + n); return toIsoDate(d); }
+
+function diffDaysFromToday(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [y,m,d]   = iso.split("-").map(Number);
+  const [ty,tm,td] = getTodayIsoDate().split("-").map(Number);
+  return Math.round((Date.UTC(y,m-1,d) - Date.UTC(ty,tm-1,td)) / 86400000);
+}
+function formatDate(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) return iso || "—";
+  const [y,m,d] = iso.split("-").map(Number);
+  return new Date(y,m-1,d).toLocaleDateString(undefined,
+    { day:"numeric", month:"short", year:"numeric" });
 }
 
-function diffDaysFromToday(isoDate) {
-  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const targetUtc = Date.UTC(y, m - 1, d);
-  const todayStr = getTodayIsoDate();
-  const [ty, tm, td] = todayStr.split("-").map(Number);
-  const todayUtc = Date.UTC(ty, tm - 1, td);
-  return Math.round((targetUtc - todayUtc) / 86400000);
-}
-
-function isCompleted(item) {
-  return item.status.toLowerCase() === "completed";
-}
-
-function isOverdue(item) {
+function isCompleted(item) { return item.status === "Completed"; }
+function isOverdue(item)   {
   if (isCompleted(item)) return false;
   const delta = diffDaysFromToday(item.due_date);
   return delta !== null && delta < 0;
 }
-
 function getPriorityTier(score) {
-  if (score >= 8) return { key: "high", label: "High", pillClass: "priority-high", fillClass: "fill-high" };
-  if (score >= 5) return { key: "medium", label: "Medium", pillClass: "priority-medium", fillClass: "fill-medium" };
-  return { key: "low", label: "Low", pillClass: "priority-low", fillClass: "fill-low" };
+  if (score >= 8) return { key:"high",   label:"High",   fillClass:"fill-high"   };
+  if (score >= 5) return { key:"medium", label:"Medium", fillClass:"fill-medium" };
+  return              { key:"low",   label:"Low",    fillClass:"fill-low"    };
+}
+function formatDaysLeft(item) {
+  if (isCompleted(item))               return { text:"Completed",             cls:""               };
+  const delta = diffDaysFromToday(item.due_date);
+  if (delta === null)                  return { text:"—",                      cls:""               };
+  if (delta <  0) return { text:`${Math.abs(delta)}d overdue`, cls:"is-overdue-text" };
+  if (delta === 0) return { text:"Due today",                 cls:"is-soon-text"    };
+  if (delta <= 2)  return { text:`${delta}d left`,            cls:"is-soon-text"    };
+  return                 { text:`${delta}d left`,            cls:""               };
+}
+function statusClass(s) {
+  return s === "Completed"  ? "status-completed" :
+         s === "In Progress"? "status-progress"  : "status-pending";
+}
+function span(text, cls = "") {
+  const s = document.createElement("span");
+  if (cls) s.className = cls;
+  s.textContent = text;
+  return s;
 }
 
-function showToast(message, isError = false, durationMs = 3000) {
-  const toast = document.createElement("div");
-  toast.className = `toast${isError ? " toast-error" : ""}`;
-  toast.textContent = message;
-  els.toastContainer.appendChild(toast);
-  setTimeout(() => {
-    toast.remove();
-  }, durationMs);
+/* ----------------------------------------------------------------
+   TOASTS
+   ---------------------------------------------------------------- */
+function showToast(msg, isError = false, ms = 3000) {
+  if (!els.toastContainer) return;
+  const t = document.createElement("div");
+  t.className = `toast${isError ? " toast-error" : ""}`;
+  t.textContent = msg;
+  els.toastContainer.appendChild(t);
+  setTimeout(() => t.remove(), ms);
 }
 
-function setSyncStatus(ok, label, tooltip) {
-  els.backendStatus.classList.toggle("error", !ok);
-  const textNode = els.backendStatus.querySelector(".sync-text");
-  if (textNode) textNode.textContent = label;
-  if (tooltip) els.backendStatus.title = tooltip;
+/* ----------------------------------------------------------------
+   DEMO FALLBACK  (localStorage)
+   ---------------------------------------------------------------- */
+function demoPriority(due_date, difficulty_level) {
+  const days     = diffDaysFromToday(due_date) ?? 30;
+  const urgency  = Math.max(0, 30 - days) / 30;
+  const diff     = Number(difficulty_level) / 5;
+  return Math.max(1, Math.min(10, Math.round((0.7 * urgency + 0.3 * diff) * 10)));
+}
+function seedDemo() {
+  return [
+    { id:"ASG-001", subject:"Data Structures",     title:"Binary Tree Traversal Lab",    due_date:isoDateFromToday(2),  difficulty_level:3, status:"Not Started" },
+    { id:"ASG-002", subject:"Operating Systems",   title:"Process Scheduling Simulator", due_date:isoDateFromToday(-3), difficulty_level:4, status:"In Progress" },
+    { id:"ASG-003", subject:"Computer Networks",   title:"Subnetting Problem Set",       due_date:isoDateFromToday(12), difficulty_level:2, status:"Not Started" },
+    { id:"ASG-004", subject:"Database Management", title:"ER Diagram & Normalization",   due_date:isoDateFromToday(25), difficulty_level:1, status:"Not Started" },
+    { id:"ASG-005", subject:"Software Engineering",title:"Sprint Retrospective Report",  due_date:isoDateFromToday(-6), difficulty_level:3, status:"Completed"   },
+  ];
+}
+function saveDemo(list) { try { localStorage.setItem(DEMO_KEY, JSON.stringify(list)); } catch(_) {} }
+function loadDemo() {
+  try {
+    const r = localStorage.getItem(DEMO_KEY);
+    if (r) { const p = JSON.parse(r); if (Array.isArray(p)) return p; }
+  } catch(_) {}
+  const s = seedDemo(); saveDemo(s); return s;
+}
+function demoToItem(rec) {
+  return normalizeItem({ ...rec, priority_score: demoPriority(rec.due_date, rec.difficulty_level) });
+}
+function nextDemoId(list) {
+  const max = list.reduce((a, r) => {
+    const n = Number(String(r.id).replace(/\D/g, ""));
+    return Number.isFinite(n) && n > a ? n : a;
+  }, 0);
+  return `ASG-${String(max + 1).padStart(3, "0")}`;
 }
 
-/** Single source of truth for the sync pill in the header. */
-function renderSyncStatus() {
-  if (api.loadingState.isLoading) {
-    setSyncStatus(true, "Syncing...", `Talking to ${API_BASE_URL}`);
-  } else if (state.backendOnline === false) {
-    setSyncStatus(false, "Backend offline", `Cannot reach the Java backend at ${API_BASE_URL}`);
-  } else if (state.backendOnline === true) {
-    setSyncStatus(true, `Synced (${state.assignments.length})`, `Connected to ${API_BASE_URL}`);
-  } else {
-    setSyncStatus(true, "Connecting...", `Backend API status (${API_BASE_URL})`);
-  }
+function isOfflineError(err) {
+  return err instanceof BackendError && (err.code === "NETWORK_ERROR" || err.code === "TIMEOUT");
 }
-
-function setBackendOnline(isOnline) {
-  state.backendOnline = isOnline;
-  renderSyncStatus();
-}
-
-/**
- * Translate an error from JarvisApiService into a UI message and update the
- * sync pill. Returns { offline, message } so callers decide how to surface it.
- */
-function handleApiError(err) {
-  if (err instanceof BackendError) {
-    if (err.code === "NETWORK_ERROR") {
-      setBackendOnline(false);
-      return { offline: true, message: OFFLINE_MESSAGE };
-    }
-    if (err.code === "TIMEOUT") {
-      setBackendOnline(false);
-      return { offline: true, message: TIMEOUT_MESSAGE };
-    }
-    if (err.code === "HTTP_ERROR" || err.code === "PARSE_ERROR") {
-      // The server answered, so it is reachable even though the request failed.
-      setBackendOnline(true);
-    } else {
-      renderSyncStatus();
-    }
-    return { offline: false, message: err.message };
-  }
-  renderSyncStatus();
-  return { offline: false, message: err?.message || "Unknown error" };
-}
-
-/** Loading state is shared by every request, so only one runs at a time. */
+function errMsg(err)  { return err?.message || "Unknown error"; }
 function ensureIdle() {
   if (api.loadingState.isLoading) {
-    showToast("Please wait, another request is still in progress.", true);
-    return false;
+    showToast("Please wait — another request is in progress.", true); return false;
   }
   return true;
 }
 
-/** Load an array of assignment objects into dashboard state and re-render. */
-function setAssignmentsFromArray(jsonArray) {
-  if (!Array.isArray(jsonArray)) {
-    throw new Error("Expected a JSON array of assignments from backend.");
+async function withFallback(backendCall, demoCall) {
+  if (!state.demo) {
+    try { return await backendCall(); }
+    catch (err) {
+      if (!isOfflineError(err)) throw err;
+      state.demo = true;
+      console.info("[JARVIS] Backend unreachable — demo mode active.");
+    }
   }
-  state.assignments = jsonArray.map(normalizeItem);
-  populateSubjectOptions();
-  renderAll();
+  return demoCall();
+}
+
+/* ----------------------------------------------------------------
+   DATA ACTIONS
+   ---------------------------------------------------------------- */
+function setAssignmentsFromArray(arr) {
+  if (!Array.isArray(arr)) throw new Error("Expected an array.");
+  state.assignments = arr.map(normalizeItem);
+  page.render();
 }
 
 async function fetchAssignments() {
   if (api.loadingState.isLoading) return;
   try {
-    const assignments = await api.fetchAssignments();
-    setAssignmentsFromArray(assignments);
-    setBackendOnline(true);
-  } catch (err) {
-    const { offline, message } = handleApiError(err);
-    showToast(
-      offline ? message : `Failed to load assignments: ${message}`,
-      true,
-      offline ? 6000 : 3000
+    const list = await withFallback(
+      () => api.fetchAssignments(),
+      () => loadDemo().map(demoToItem)
     );
-  }
+    setAssignmentsFromArray(list);
+  } catch (err) { showToast(`Failed to load: ${errMsg(err)}`, true); }
 }
 
 async function markAssignmentComplete(id) {
   if (!ensureIdle()) return;
   try {
-    await api.completeAssignment(id);
-    state.assignments = state.assignments.map((item) =>
-      item.id === id ? { ...item, status: "Completed" } : item
+    await withFallback(
+      () => api.completeAssignment(id),
+      () => saveDemo(loadDemo().map(r => r.id === id ? { ...r, status:"Completed" } : r))
     );
-    renderAll();
-    setBackendOnline(true);
+    state.assignments = state.assignments.map(a => a.id === id ? { ...a, status:"Completed" } : a);
+    page.render();
     showToast(`Marked ${id} as Completed`);
-  } catch (err) {
-    const { offline, message } = handleApiError(err);
-    showToast(offline ? message : `Could not complete ${id}: ${message}`, true, offline ? 6000 : 3000);
-  }
+  } catch (err) { showToast(`Could not complete ${id}: ${errMsg(err)}`, true); }
 }
 
 async function deleteAssignment(id) {
   if (!ensureIdle()) return;
+  if (!window.confirm(`Delete assignment ${id}? This can't be undone.`)) return;
   try {
-    await api.deleteAssignment(id);
-    state.assignments = state.assignments.filter((item) => item.id !== id);
-    populateSubjectOptions();
-    renderAll();
-    setBackendOnline(true);
-    showToast(`Deleted assignment ${id}`);
-  } catch (err) {
-    const { offline, message } = handleApiError(err);
-    showToast(offline ? message : `Could not delete ${id}: ${message}`, true, offline ? 6000 : 3000);
-  }
+    await withFallback(
+      () => api.deleteAssignment(id),
+      () => saveDemo(loadDemo().filter(r => r.id !== id))
+    );
+    state.assignments = state.assignments.filter(a => a.id !== id);
+    if (state.expandedId     === id) state.expandedId     = null;
+    if (state.editExpandedId === id) state.editExpandedId = null;
+    page.render();
+    showToast(`Deleted ${id}`);
+  } catch (err) { showToast(`Could not delete ${id}: ${errMsg(err)}`, true); }
 }
 
-/**
- * Called by AddAssignmentForm. Errors are re-thrown so the form can show them
- * (it calls onError -> showToast) and keep the user's input.
- */
 async function createAssignment(payload) {
-  if (api.loadingState.isLoading) {
-    throw new Error("Please wait, another request is still in progress.");
-  }
+  if (api.loadingState.isLoading) throw new Error("Please wait — another request is in progress.");
   let created;
   try {
-    created = await api.addAssignment(payload);
-  } catch (err) {
-    const { message } = handleApiError(err);
-    throw new Error(message);
-  }
-  setBackendOnline(true);
-
-  if (created && !state.assignments.some((a) => a.id === created.id)) {
-    state.assignments.push(normalizeItem(created));
-    populateSubjectOptions();
-    renderAll();
-  } else {
-    // Server accepted it but we couldn't pinpoint the new row: reload the list.
-    await fetchAssignments();
-  }
+    created = await withFallback(
+      () => api.addAssignment(payload),
+      () => {
+        const list = loadDemo();
+        const rec = {
+          id: nextDemoId(list),
+          subject         : payload.subject,
+          title           : payload.title,
+          due_date        : payload.dueDate,
+          difficulty_level: payload.difficultyLevel,
+          status          : "Not Started",
+        };
+        saveDemo([...list, rec]); return demoToItem(rec);
+      }
+    );
+  } catch (err) { throw new Error(errMsg(err)); }
+  if (created && !state.assignments.some(a => a.id === created.id)) {
+    state.assignments.push(normalizeItem(created)); page.render();
+  } else { await fetchAssignments(); }
   showToast(`Added ${created?.id ?? "assignment"}`);
 }
 
-/**
- * NOTE: JarvisApiService has no bulk-import method and the Java backend does
- * not document a POST /api/assignments/import endpoint yet, so this keeps the
- * original request but targets the Java backend and reports offline clearly.
- */
-async function importAssignmentsJson(itemsArray, mode) {
-  let response;
+async function saveAssignment(item, fields) {
+  if (!ensureIdle()) return;
+  const changed = Object.keys(fields).filter(k => String(fields[k]) !== String(item[k]));
+  if (!changed.length) { showToast("No changes to save."); return; }
   try {
-    response = await fetch(`${API_BASE_URL}/api/assignments/import`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assignments: itemsArray, mode }),
-    });
-  } catch (_err) {
-    setBackendOnline(false);
-    throw new Error(OFFLINE_MESSAGE);
-  }
-  if (!response.ok) {
-    const errBody = await response.json().catch(() => ({}));
-    throw new Error(errBody.error || `HTTP ${response.status}`);
-  }
-  const updatedList = await response.json();
-  setAssignmentsFromArray(updatedList);
-  setBackendOnline(true);
-  showToast(`Loaded ${updatedList.length} assignments from JSON`);
+    const updated = await withFallback(
+      async () => {
+        const created = await api.addAssignment(toBackendPayload(fields));
+        if (!created?.id) throw new Error("Backend didn't return the recreated assignment.");
+        await api.deleteAssignment(item.id);
+        let result = normalizeItem(created);
+        if (isCompleted(item)) {
+          await api.completeAssignment(result.id);
+          result = { ...result, status:"Completed" };
+        }
+        return result;
+      },
+      () => {
+        const list = loadDemo().map(r => r.id === item.id ? { ...r, ...fields } : r);
+        saveDemo(list);
+        return demoToItem(list.find(r => r.id === item.id));
+      }
+    );
+    state.assignments = state.assignments.map(a => a.id === item.id ? updated : a);
+    state.editExpandedId = null;
+    page.render();
+    showToast(updated.id === item.id ? `Saved ${item.id}` : `Saved ${item.id} → ${updated.id}`);
+  } catch (err) { showToast(`Could not save ${item.id}: ${errMsg(err)}`, true, 5000); }
 }
 
-/**
- * Reflect api.loadingState in the UI: "Syncing..." on Refresh and the sync
- * pill, and disable every action button while a request is in flight.
- */
+/* ----------------------------------------------------------------
+   BUSY UI
+   ---------------------------------------------------------------- */
 function applyLoadingUI({ isLoading }) {
   const busy = Boolean(isLoading);
-
-  if (refreshLabelNode) {
-    refreshLabelNode.textContent = busy ? " Syncing..." : refreshLabelDefault;
-  }
-  els.refreshBtn.disabled = busy;
-  els.refreshBtn.setAttribute("aria-busy", String(busy));
-  els.importJsonBtn.disabled = busy;
-  els.tableWrapper.setAttribute("aria-busy", String(busy));
-
-  document.querySelectorAll(".btn-complete").forEach((btn) => {
-    btn.disabled = busy || btn.classList.contains("is-done");
+  if (els.tableWrapper)     els.tableWrapper.setAttribute("aria-busy", String(busy));
+  if (els.editTableWrapper) els.editTableWrapper.setAttribute("aria-busy", String(busy));
+  document.querySelectorAll(".btn-complete, .btn-delete, .btn-save").forEach(b => {
+    if (!b.classList.contains("is-done")) b.disabled = busy;
   });
-  document.querySelectorAll(".btn-delete").forEach((btn) => {
-    btn.disabled = busy;
-  });
-
-  const formSubmit = els.addAssignmentMount.querySelector("#addFormSubmitBtn");
-  const formReset = els.addAssignmentMount.querySelector("#addFormResetBtn");
-  if (formSubmit) formSubmit.disabled = busy;
-  if (formReset) formReset.disabled = busy;
-
-  renderSyncStatus();
+  const fs = $("addFormSubmitBtn"), fr = $("addFormResetBtn");
+  if (fs) fs.disabled = busy;
+  if (fr) fr.disabled = busy;
 }
 
+/* ================================================================
+   HOME PAGE
+   ================================================================ */
+function initHomePage() { /* chrome already mounted; no data needed */ }
+
+/* ================================================================
+   VIEW PAGE
+   ================================================================ */
 function populateSubjectOptions() {
   const prev = state.subject;
-  const subjects = Array.from(
-    new Set(state.assignments.map((a) => a.subject).filter(Boolean))
-  ).sort((a, b) => a.localeCompare(b));
-
-  els.subjectFilter.innerHTML = '<option value="all">All Subjects</option>';
-  for (const subj of subjects) {
-    const opt = document.createElement("option");
-    opt.value = subj;
-    opt.textContent = subj;
-    els.subjectFilter.appendChild(opt);
-  }
+  const subjects = [...new Set(state.assignments.map(a => a.subject).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  els.subjectFilter.innerHTML = '<option value="all">All subjects</option>';
+  subjects.forEach(s => {
+    const o = document.createElement("option"); o.value = o.textContent = s;
+    els.subjectFilter.appendChild(o);
+  });
   state.subject = subjects.includes(prev) ? prev : "all";
   els.subjectFilter.value = state.subject;
 }
 
-function getFilteredSortedAssignments() {
+function getFiltered() {
   const q = state.search.trim().toLowerCase();
-
-  const filtered = state.assignments.filter((item) => {
-    if (q) {
-      const hay = `${item.id} ${item.subject} ${item.title}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-
-    if (state.subject !== "all" && item.subject !== state.subject) {
-      return false;
-    }
-
-    if (state.status === "overdue" && !isOverdue(item)) {
-      return false;
-    } else if (state.status === "active" && isCompleted(item)) {
-      return false;
-    } else if (
-      !["all", "overdue", "active"].includes(state.status) &&
-      item.status !== state.status
-    ) {
-      return false;
-    }
-
-    const tier = getPriorityTier(item.priority_score).key;
-    if (state.priority !== "all" && tier !== state.priority) {
-      return false;
-    }
-
+  return state.assignments.filter(item => {
+    if (q && !`${item.id} ${item.subject} ${item.title}`.toLowerCase().includes(q)) return false;
+    if (state.subject !== "all" && item.subject !== state.subject) return false;
+    if (state.status === "overdue" && !isOverdue(item))            return false;
+    if (state.status === "active"  && isCompleted(item))           return false;
+    if (!["all","overdue","active"].includes(state.status) && item.status !== state.status) return false;
+    if (state.priority !== "all" && getPriorityTier(item.priority_score).key !== state.priority) return false;
     return true;
-  });
-
-  const dir = state.sortDir === "asc" ? 1 : -1;
-  return filtered.sort((a, b) => {
-    if (state.sortKey === "priority_score") {
-      return (a.priority_score - b.priority_score) * dir;
-    }
-    if (state.sortKey === "days_left") {
-      const da = isCompleted(a) ? Number.MAX_SAFE_INTEGER : (diffDaysFromToday(a.due_date) ?? Number.MAX_SAFE_INTEGER);
-      const db = isCompleted(b) ? Number.MAX_SAFE_INTEGER : (diffDaysFromToday(b.due_date) ?? Number.MAX_SAFE_INTEGER);
-      return (da - db) * dir;
-    }
-    const va = String(a[state.sortKey] ?? "");
-    const vb = String(b[state.sortKey] ?? "");
-    return va.localeCompare(vb, undefined, { numeric: true }) * dir;
+  }).sort((a, b) => {
+    const dir = state.sortDir === "asc" ? 1 : -1;
+    if (state.sortKey === "priority_score") return (a.priority_score - b.priority_score) * dir;
+    return String(a[state.sortKey] ?? "").localeCompare(String(b[state.sortKey] ?? ""), undefined, { numeric:true }) * dir;
   });
 }
 
 function renderKpis() {
-  const total = state.assignments.length;
-  const overdue = state.assignments.filter(isOverdue).length;
-  const highActive = state.assignments.filter(
-    (a) => !isCompleted(a) && a.priority_score >= 8
-  ).length;
+  const total     = state.assignments.length;
   const completed = state.assignments.filter(isCompleted).length;
-  const active = total - completed;
-
-  els.kpiTotal.textContent = String(total);
-  els.kpiOverdue.textContent = String(overdue);
-  els.kpiHighPriority.textContent = String(highActive);
-  els.kpiPending.textContent = String(active);
-  els.kpiCompleted.textContent = String(completed);
-
-  document.querySelectorAll(".kpi-card").forEach((card) => {
-    const key = card.dataset.quickFilter;
-    let isActive = false;
-    if (key === "all") {
-      isActive = state.status === "all" && state.priority === "all";
-    } else if (key === "overdue") {
-      isActive = state.status === "overdue";
-    } else if (key === "high") {
-      isActive = state.priority === "high" && state.status === "active";
-    } else if (key === "active") {
-      isActive = state.status === "active" && state.priority === "all";
-    } else if (key === "completed") {
-      isActive = state.status === "Completed";
-    }
-    card.classList.toggle("active-filter", isActive);
+  els.kpiTotal.textContent        = String(total);
+  els.kpiOverdue.textContent      = String(state.assignments.filter(isOverdue).length);
+  els.kpiHighPriority.textContent = String(state.assignments.filter(a => !isCompleted(a) && a.priority_score >= 8).length);
+  els.kpiPending.textContent      = String(total - completed);
+  els.kpiCompleted.textContent    = String(completed);
+  document.querySelectorAll(".kpi-card").forEach(card => {
+    const k  = card.dataset.quickFilter;
+    const on = k === "all"       ? (state.status === "all" && state.priority === "all") :
+               k === "overdue"   ?  state.status === "overdue" :
+               k === "high"      ? (state.priority === "high" && state.status === "active") :
+               k === "active"    ? (state.status === "active" && state.priority === "all") :
+               k === "completed" ?  state.status === "Completed" : false;
+    card.classList.toggle("active-filter", on);
   });
 }
 
-function renderSortIndicators() {
-  document.querySelectorAll("th.sortable").forEach((th) => {
-    const ind = th.querySelector(".sort-ind");
-    if (!ind) return;
-    if (th.dataset.sort === state.sortKey) {
-      ind.textContent = state.sortDir === "asc" ? "▲" : "▼";
-    } else {
-      ind.textContent = "";
-    }
+function renderSortInds() {
+  document.querySelectorAll("th.sortable").forEach(th => {
+    const ind = th.querySelector(".sort-ind"); if (!ind) return;
+    ind.textContent = th.dataset.sort === state.sortKey
+      ? (state.sortDir === "asc" ? "▲" : "▼") : "";
   });
 }
 
-function formatDaysLeft(item) {
-  if (isCompleted(item)) {
-    return { text: "Completed", className: "is-ok" };
-  }
-  const delta = diffDaysFromToday(item.due_date);
-  if (delta === null) {
-    return { text: "—", className: "is-ok" };
-  }
-  if (delta < 0) {
-    const days = Math.abs(delta);
-    return { text: `${days}d overdue`, className: "is-overdue" };
-  }
-  if (delta === 0) {
-    return { text: "Due today", className: "is-soon" };
-  }
-  if (delta <= 2) {
-    return { text: `${delta}d left`, className: "is-soon" };
-  }
-  return { text: `${delta}d left`, className: "is-ok" };
+function metaBlock(label, node) {
+  const wrap = document.createElement("div"); wrap.className = "meta";
+  const l    = document.createElement("span"); l.className = "meta-label"; l.textContent = label;
+  node.classList.add("meta-value"); wrap.append(l, node); return wrap;
 }
 
-function buildRowElement(item) {
-  const tr = document.createElement("tr");
-  const completed = isCompleted(item);
-  const overdue = isOverdue(item);
-  const tier = getPriorityTier(item.priority_score);
+function buildViewRowPair(item) {
+  const done = isCompleted(item), over = isOverdue(item);
+  const tier = getPriorityTier(item.priority_score), open = state.expandedId === item.id;
   const busy = api.loadingState.isLoading;
 
-  if (completed) {
-    tr.classList.add("row-completed");
-  } else if (overdue) {
-    tr.classList.add("row-overdue");
-  } else if (tier.key === "high") {
-    tr.classList.add("row-high-priority");
-  }
+  const tr = document.createElement("tr");
+  tr.className = `item-row${done?" row-completed":over?" row-overdue":""}${open?" is-open":""}`;
+  tr.tabIndex = 0; tr.setAttribute("role","button"); tr.setAttribute("aria-expanded", String(open));
 
-  // 1. ID
-  const tdId = document.createElement("td");
-  tdId.dataset.label = "ID";
-  const idSpan = document.createElement("span");
-  idSpan.className = "id-badge";
-  idSpan.textContent = item.id;
-  tdId.appendChild(idSpan);
+  const tdS  = document.createElement("td"); tdS.append(span("▶","chev"), span(item.subject,"subject-tag"));
+  const tdT  = document.createElement("td"); tdT.appendChild(span(item.title,"title-text"));
+  const tdD  = document.createElement("td"); tdD.appendChild(span(formatDate(item.due_date),"due-main"));
+  if (over) tdD.appendChild(span("Overdue","due-flag"));
+  const tdSt = document.createElement("td"); tdSt.appendChild(span(item.status,`status-pill ${statusClass(item.status)}`));
+  tr.append(tdS, tdT, tdD, tdSt);
 
-  // 2. Subject
-  const tdSubject = document.createElement("td");
-  tdSubject.dataset.label = "Subject";
-  const subjSpan = document.createElement("span");
-  subjSpan.className = "subject-tag";
-  subjSpan.textContent = item.subject;
-  tdSubject.appendChild(subjSpan);
+  /* detail drawer */
+  const dtr = document.createElement("tr"); dtr.className = `detail-row${open?" open":""}`;
+  const dtd = document.createElement("td"); dtd.colSpan = 4;
+  const drawer  = document.createElement("div"); drawer.className  = "drawer";
+  const inner   = document.createElement("div"); inner.className   = "drawer-inner";
+  const content = document.createElement("div"); content.className = "drawer-content";
 
-  // 3. Title
-  const tdTitle = document.createElement("td");
-  tdTitle.dataset.label = "Title";
-  const titleWrap = document.createElement("div");
-  titleWrap.className = "title-cell";
-  const titleSpan = document.createElement("span");
-  titleSpan.className = "title-text";
-  titleSpan.textContent = item.title;
-  titleWrap.appendChild(titleSpan);
-  if (overdue) {
-    const warn = document.createElement("span");
-    warn.className = "urgency-sub";
-    warn.textContent = "⚠ Action required: past due date";
-    titleWrap.appendChild(warn);
-  }
-  tdTitle.appendChild(titleWrap);
-
-  // 4. Due Date (date only)
-  const tdDue = document.createElement("td");
-  tdDue.dataset.label = "Due Date";
-  const dueMain = document.createElement("span");
-  dueMain.className = "due-date-main";
-  dueMain.textContent = item.due_date;
-  tdDue.appendChild(dueMain);
-
-  // 5. Days Left (shows days remaining or _d overdue)
-  const tdDaysLeft = document.createElement("td");
-  tdDaysLeft.dataset.label = "Days Left";
-  const daysLeftInfo = formatDaysLeft(item);
-  const daysLeftSpan = document.createElement("span");
-  daysLeftSpan.className = `days-left-badge ${daysLeftInfo.className}`;
-  daysLeftSpan.textContent = daysLeftInfo.text;
-  tdDaysLeft.appendChild(daysLeftSpan);
-
-  // 5. Priority Score
-  const tdPriority = document.createElement("td");
-  tdPriority.dataset.label = "Priority Score";
-  const prioWrap = document.createElement("div");
-  prioWrap.className = "priority-wrap";
-
-  const prioTop = document.createElement("div");
-  prioTop.className = "priority-top";
-  const prioPill = document.createElement("span");
-  prioPill.className = `priority-pill ${tier.pillClass}`;
-  prioPill.textContent = tier.label;
-  const prioNum = document.createElement("span");
-  prioNum.className = "priority-num";
-  prioNum.textContent = `${item.priority_score}/10`;
-  prioTop.append(prioPill, prioNum);
-
-  const bar = document.createElement("div");
-  bar.className = "priority-bar";
-  const fill = document.createElement("div");
-  fill.className = `priority-fill ${tier.fillClass}`;
+  const daysInfo = formatDaysLeft(item);
+  const prioEl   = document.createElement("div"); prioEl.className = "prio-meter";
+  const bar  = document.createElement("div"); bar.className  = "prio-bar";
+  const fill = document.createElement("div"); fill.className = `prio-fill ${tier.fillClass}`;
   fill.style.width = `${item.priority_score * 10}%`;
-  bar.appendChild(fill);
+  bar.appendChild(fill); prioEl.append(span(`${tier.label} · ${item.priority_score}/10`), bar);
 
-  prioWrap.append(prioTop, bar);
-  tdPriority.appendChild(prioWrap);
+  const acts  = document.createElement("div"); acts.className = "drawer-actions";
+  const cBtn  = document.createElement("button"); cBtn.type = "button";
+  cBtn.className = `btn btn-sm btn-complete${done?" is-done":""}`;
+  cBtn.textContent = done ? "✓ Completed" : "Mark Complete"; cBtn.disabled = done || busy;
+  cBtn.addEventListener("click", () => markAssignmentComplete(item.id));
 
-  // 6. Status
-  const tdStatus = document.createElement("td");
-  tdStatus.dataset.label = "Status";
-  const statusStack = document.createElement("div");
-  statusStack.className = "status-stack";
+  const dBtn = document.createElement("button"); dBtn.type = "button";
+  dBtn.className = "btn btn-sm btn-delete"; dBtn.textContent = "Delete"; dBtn.disabled = busy;
+  dBtn.addEventListener("click", () => deleteAssignment(item.id));
+  acts.append(cBtn, dBtn);
 
-  const statusPill = document.createElement("span");
-  let statusCls = "status-pending";
-  if (item.status === "Completed") statusCls = "status-completed";
-  else if (item.status === "In Progress") statusCls = "status-progress";
-  statusPill.className = `status-pill ${statusCls}`;
-  statusPill.textContent = item.status;
-  statusStack.appendChild(statusPill);
+  content.append(
+    metaBlock("ID",         span(item.id, "id-badge")),
+    metaBlock("Days left",  span(daysInfo.text, daysInfo.cls)),
+    metaBlock("Priority",   prioEl),
+    metaBlock("Difficulty", span(item.difficulty_level != null ? `${item.difficulty_level}/5` : "—")),
+    acts
+  );
+  inner.appendChild(content); drawer.appendChild(inner); dtd.appendChild(drawer); dtr.appendChild(dtd);
 
-  if (overdue) {
-    const overdueTag = document.createElement("span");
-    overdueTag.className = "status-overdue-badge";
-    overdueTag.textContent = "Overdue";
-    statusStack.appendChild(overdueTag);
+  const toggle = () => {
+    const nowOpen = state.expandedId !== item.id;
+    els.tbody.querySelectorAll(".item-row.is-open").forEach(r => {
+      r.classList.remove("is-open"); r.setAttribute("aria-expanded","false");
+      r.nextElementSibling?.classList.remove("open");
+    });
+    state.expandedId = nowOpen ? item.id : null;
+    tr.classList.toggle("is-open", nowOpen); tr.setAttribute("aria-expanded", String(nowOpen));
+    dtr.classList.toggle("open", nowOpen);
+  };
+  tr.addEventListener("click", toggle);
+  tr.addEventListener("keydown", e => { if (e.key==="Enter"||e.key===" ") { e.preventDefault(); toggle(); } });
+  return [tr, dtr];
+}
+
+function renderViewTable() {
+  const rows = getFiltered(); els.tbody.innerHTML = "";
+  if (!rows.length) {
+    els.tableWrapper.classList.add("hidden"); els.emptyState.classList.remove("hidden"); return;
   }
-  tdStatus.appendChild(statusStack);
-
-  // 7. Actions ('Mark Complete' and 'Delete'), disabled while a request is in flight
-  const tdActions = document.createElement("td");
-  tdActions.dataset.label = "Actions";
-  const actionsWrap = document.createElement("div");
-  actionsWrap.className = "row-actions";
-
-  const completeBtn = document.createElement("button");
-  completeBtn.type = "button";
-  completeBtn.className = `btn btn-sm btn-complete${completed ? " is-done" : ""}`;
-  completeBtn.textContent = completed ? "✓ Completed" : "Mark Complete";
-  completeBtn.disabled = completed || busy;
-  completeBtn.setAttribute("aria-label", `Mark Complete ${item.id}`);
-  completeBtn.addEventListener("click", () => markAssignmentComplete(item.id));
-
-  const deleteBtn = document.createElement("button");
-  deleteBtn.type = "button";
-  deleteBtn.className = "btn btn-sm btn-delete";
-  deleteBtn.textContent = "Delete";
-  deleteBtn.disabled = busy;
-  deleteBtn.setAttribute("aria-label", `Delete ${item.id}`);
-  deleteBtn.addEventListener("click", () => deleteAssignment(item.id));
-
-  actionsWrap.append(completeBtn, deleteBtn);
-  tdActions.appendChild(actionsWrap);
-
-  tr.append(tdId, tdSubject, tdTitle, tdDue, tdDaysLeft, tdPriority, tdStatus, tdActions);
-  return tr;
+  els.tableWrapper.classList.remove("hidden"); els.emptyState.classList.add("hidden");
+  const frag = document.createDocumentFragment();
+  rows.forEach(item => frag.append(...buildViewRowPair(item)));
+  els.tbody.appendChild(frag);
 }
 
-function renderTable() {
-  const rows = getFilteredSortedAssignments();
-  els.tbody.innerHTML = "";
-
-  if (rows.length === 0) {
-    els.tableWrapper.classList.add("hidden");
-    els.emptyState.classList.remove("hidden");
-  } else {
-    els.tableWrapper.classList.remove("hidden");
-    els.emptyState.classList.add("hidden");
-    const frag = document.createDocumentFragment();
-    for (const item of rows) {
-      frag.appendChild(buildRowElement(item));
-    }
-    els.tbody.appendChild(frag);
-  }
-
-  els.visibleCountLabel.textContent = `Showing ${rows.length} of ${state.assignments.length} assignments`;
-}
-
-function renderAll() {
-  renderKpis();
-  renderSortIndicators();
-  renderTable();
-}
-
-function resetFilters() {
-  state.search = "";
-  state.subject = "all";
-  state.status = "all";
-  state.priority = "all";
+function resetViewFilters() {
+  state.search = state.status = state.priority = "";
+  state.subject = "all"; state.status = "all"; state.priority = "all"; state.search = "";
   els.searchInput.value = "";
-  els.subjectFilter.value = "all";
-  els.statusFilter.value = "all";
-  els.priorityFilter.value = "all";
-  renderAll();
+  els.subjectFilter.value = "all"; els.statusFilter.value = "all"; els.priorityFilter.value = "all";
+  page.render();
 }
 
-function setViewMode(mode) {
-  state.viewMode = mode;
-  els.tableWrapper.classList.toggle("view-table", mode === "table");
-  els.tableWrapper.classList.toggle("view-grid", mode === "grid");
-  els.tableViewBtn.classList.toggle("active", mode === "table");
-  els.gridViewBtn.classList.toggle("active", mode === "grid");
-}
-
-function initTheme() {
-  const saved = localStorage.getItem("assignmentTrackerTheme") || "light";
-  document.documentElement.setAttribute("data-theme", saved);
-}
-
-function toggleTheme() {
-  const current = document.documentElement.getAttribute("data-theme") || "light";
-  const next = current === "light" ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", next);
-  localStorage.setItem("assignmentTrackerTheme", next);
-}
-
-function bindEvents() {
-  els.searchInput.addEventListener("input", (e) => {
-    state.search = e.target.value;
-    renderTable();
+function initViewPage() {
+  Object.assign(els, {
+    tbody: $("assignmentsBody"), tableWrapper: $("tableWrapper"), emptyState: $("emptyState"),
+    searchInput: $("searchInput"), subjectFilter: $("subjectFilter"),
+    statusFilter: $("statusFilter"), priorityFilter: $("priorityFilter"),
+    clearFiltersBtn: $("clearFiltersBtn"), emptyResetBtn: $("emptyResetBtn"),
+    kpiTotal: $("kpiTotal"), kpiOverdue: $("kpiOverdue"), kpiHighPriority: $("kpiHighPriority"),
+    kpiPending: $("kpiPending"), kpiCompleted: $("kpiCompleted"),
   });
 
-  els.subjectFilter.addEventListener("change", (e) => {
-    state.subject = e.target.value;
-    renderAll();
-  });
+  page.render = () => { populateSubjectOptions(); renderKpis(); renderSortInds(); renderViewTable(); };
 
-  els.statusFilter.addEventListener("change", (e) => {
-    state.status = e.target.value;
-    renderAll();
-  });
+  els.searchInput.addEventListener("input",    e => { state.search   = e.target.value; renderViewTable(); });
+  els.subjectFilter.addEventListener("change", e => { state.subject  = e.target.value; page.render(); });
+  els.statusFilter.addEventListener("change",  e => { state.status   = e.target.value; page.render(); });
+  els.priorityFilter.addEventListener("change",e => { state.priority = e.target.value; page.render(); });
+  els.clearFiltersBtn.addEventListener("click", resetViewFilters);
+  els.emptyResetBtn.addEventListener("click",   resetViewFilters);
 
-  els.priorityFilter.addEventListener("change", (e) => {
-    state.priority = e.target.value;
-    renderAll();
-  });
-
-  els.clearFiltersBtn.addEventListener("click", resetFilters);
-  els.emptyResetBtn.addEventListener("click", resetFilters);
-
-  els.tableViewBtn.addEventListener("click", () => setViewMode("table"));
-  els.gridViewBtn.addEventListener("click", () => setViewMode("grid"));
-  els.themeToggleBtn.addEventListener("click", toggleTheme);
-  els.refreshBtn.addEventListener("click", () => fetchAssignments());
-
-  document.querySelectorAll("th.sortable").forEach((th) => {
-    const handleSort = () => {
-      const key = th.dataset.sort;
-      if (state.sortKey === key) {
-        state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
-      } else {
-        state.sortKey = key;
-        state.sortDir = key === "priority_score" ? "desc" : "asc";
-      }
-      renderAll();
+  document.querySelectorAll("th.sortable").forEach(th => {
+    const sort = () => {
+      if (state.sortKey === th.dataset.sort) state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      else { state.sortKey = th.dataset.sort; state.sortDir = "asc"; }
+      page.render();
     };
-    th.addEventListener("click", handleSort);
-    th.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        handleSort();
-      }
-    });
+    th.addEventListener("click", sort);
+    th.addEventListener("keydown", e => { if (e.key==="Enter"||e.key===" ") { e.preventDefault(); sort(); } });
   });
 
-  document.querySelectorAll(".kpi-card").forEach((card) => {
+  document.querySelectorAll(".kpi-card").forEach(card => {
     card.addEventListener("click", () => {
-      const filter = card.dataset.quickFilter;
-      state.search = "";
-      els.searchInput.value = "";
-      state.subject = "all";
-      els.subjectFilter.value = "all";
-
-      if (filter === "all") {
-        state.status = "all";
-        state.priority = "all";
-      } else if (filter === "overdue") {
-        state.status = "overdue";
-        state.priority = "all";
-      } else if (filter === "high") {
-        state.status = "active";
-        state.priority = "high";
-      } else if (filter === "active") {
-        state.status = "active";
-        state.priority = "all";
-      } else if (filter === "completed") {
-        state.status = "Completed";
-        state.priority = "all";
-      }
-      els.statusFilter.value = state.status;
-      els.priorityFilter.value = state.priority;
-      renderAll();
+      const f = card.dataset.quickFilter;
+      state.search = ""; els.searchInput.value = "";
+      state.subject = "all"; els.subjectFilter.value = "all";
+      if      (f === "all")       { state.status = "all";       state.priority = "all";  }
+      else if (f === "overdue")   { state.status = "overdue";   state.priority = "all";  }
+      else if (f === "high")      { state.status = "active";    state.priority = "high"; }
+      else if (f === "active")    { state.status = "active";    state.priority = "all";  }
+      else if (f === "completed") { state.status = "Completed"; state.priority = "all";  }
+      els.statusFilter.value = state.status; els.priorityFilter.value = state.priority;
+      page.render();
     });
   });
 
-  // Add Assignment Form Component
-  const addFormComponent = mountAddAssignmentForm(els.addAssignmentMount, {
-    getTodayIsoDate,
-    onCreate: createAssignment,
-    onError: (msg) => showToast(msg, true, 6000),
-  });
-  els.addAssignmentBtn.addEventListener("click", () => addFormComponent.focus());
-  els.emptyAddBtn.addEventListener("click", () => addFormComponent.focus());
-
-  // JSON Import / Inspect Modal
-  els.importJsonBtn.addEventListener("click", () => {
-    els.jsonErrorMsg.classList.add("hidden");
-    els.jsonTextarea.value = JSON.stringify(state.assignments, null, 2);
-    els.jsonModal.showModal();
-  });
-
-  els.jsonForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    els.jsonErrorMsg.classList.add("hidden");
-    const applyBtn = els.jsonForm.querySelector('button[type="submit"]');
-    try {
-      const parsed = JSON.parse(els.jsonTextarea.value);
-      if (!Array.isArray(parsed)) {
-        throw new Error("Root JSON value must be an array [...] of assignment objects.");
-      }
-      const modeInput = els.jsonForm.querySelector('input[name="importMode"]:checked');
-      const mode = modeInput ? modeInput.value : "replace";
-      if (applyBtn) applyBtn.disabled = true;
-      await importAssignmentsJson(parsed, mode);
-      els.jsonModal.close();
-    } catch (err) {
-      els.jsonErrorMsg.textContent = err.message;
-      els.jsonErrorMsg.classList.remove("hidden");
-    } finally {
-      if (applyBtn) applyBtn.disabled = false;
-    }
-  });
-
-  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const modal = document.getElementById(btn.dataset.closeModal);
-      if (modal) modal.close();
-    });
-  });
+  page.render(); fetchAssignments();
 }
 
-// Expose programmatic hook for external backend JSON array injection if needed.
-window.AssignmentTracker = {
-  loadAssignments: setAssignmentsFromArray,
-  refresh: () => fetchAssignments(),
-};
+/* ================================================================
+   EDIT PAGE — compact table with expandable edit rows
+   ================================================================ */
+function getEditFiltered() {
+  const q = state.editSearch.trim().toLowerCase();
+  return state.assignments.filter(item => {
+    if (q && !`${item.id} ${item.subject} ${item.title}`.toLowerCase().includes(q)) return false;
+    if (state.editStatus !== "all" && item.status !== state.editStatus) return false;
+    return true;
+  }).sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"));
+}
 
-initTheme();
-bindEvents();
+function buildEditRowPair(item) {
+  const done = isCompleted(item), over = isOverdue(item);
+  const busy = api.loadingState.isLoading, open = state.editExpandedId === item.id;
+
+  const tr = document.createElement("tr");
+  tr.className = `item-row${done?" row-completed":over?" row-overdue":""}${open?" is-open":""}`;
+  tr.tabIndex = 0; tr.setAttribute("role","button"); tr.setAttribute("aria-expanded", String(open));
+
+  const tdS  = document.createElement("td"); tdS.append(span("▶","chev"), span(item.subject,"subject-tag"));
+  const tdT  = document.createElement("td"); tdT.appendChild(span(item.title,"title-text"));
+  const tdD  = document.createElement("td"); tdD.appendChild(span(formatDate(item.due_date),"due-main"));
+  if (over) tdD.appendChild(span("Overdue","due-flag"));
+  const tdSt = document.createElement("td"); tdSt.appendChild(span(item.status,`status-pill ${statusClass(item.status)}`));
+  tr.append(tdS, tdT, tdD, tdSt);
+
+  /* edit drawer */
+  const etr    = document.createElement("tr"); etr.className = `edit-drawer-row${open?" open":""}`;
+  const etd    = document.createElement("td"); etd.colSpan = 4;
+  const drawer = document.createElement("div"); drawer.className = "edit-drawer";
+  const inner  = document.createElement("div"); inner.className  = "edit-drawer-inner";
+  const content= document.createElement("div"); content.className= "edit-drawer-content";
+
+  function field(label, el) {
+    const wrap = document.createElement("label"); wrap.className = "field";
+    wrap.append(span(label)); wrap.appendChild(el); return wrap;
+  }
+
+  const inpSubject = document.createElement("input"); inpSubject.type = "text"; inpSubject.value = item.subject;
+  const inpTitle   = document.createElement("input"); inpTitle.type   = "text"; inpTitle.value   = item.title;
+  const inpDue     = document.createElement("input"); inpDue.type     = "date"; inpDue.value     = item.due_date;
+
+  const selDiff = document.createElement("select");
+  selDiff.innerHTML = '<option value="">Select</option>' +
+    DIFFICULTIES.map(([v,l]) => `<option value="${v}"${Number(v)===item.difficulty_level?" selected":""}>${l}</option>`).join("");
+
+  const selStatus = document.createElement("select");
+  selStatus.innerHTML = STATUSES.map(s =>
+    `<option value="${s}"${s===item.status?" selected":""}>${s}</option>`).join("");
+
+  content.append(
+    field("Subject",    inpSubject),
+    field("Title",      inpTitle),
+    field("Due date",   inpDue),
+    field("Difficulty", selDiff),
+    field("Status",     selStatus)
+  );
+
+  /* footer */
+  const foot   = document.createElement("div"); foot.className = "edit-drawer-foot";
+  const errEl  = document.createElement("span"); errEl.className = "edit-error"; errEl.setAttribute("role","alert");
+  const spacer = document.createElement("span"); spacer.className = "spacer";
+
+  const delBtn = document.createElement("button"); delBtn.type = "button";
+  delBtn.className = "btn btn-sm btn-delete"; delBtn.textContent = "Delete"; delBtn.disabled = busy;
+  delBtn.addEventListener("click", () => deleteAssignment(item.id));
+
+  const complBtn = document.createElement("button"); complBtn.type = "button";
+  complBtn.className = `btn btn-sm btn-complete${done?" is-done":""}`;
+  complBtn.textContent = done ? "✓ Completed" : "Mark Completed"; complBtn.disabled = done || busy;
+  complBtn.addEventListener("click", () => markAssignmentComplete(item.id));
+
+  const saveBtn = document.createElement("button"); saveBtn.type = "button";
+  saveBtn.className = "btn btn-sm btn-primary btn-save"; saveBtn.textContent = "Save changes"; saveBtn.disabled = busy;
+  saveBtn.addEventListener("click", async () => {
+    const fields = {
+      subject         : inpSubject.value.trim(),
+      title           : inpTitle.value.trim(),
+      due_date        : inpDue.value,
+      difficulty_level: selDiff.value ? Number(selDiff.value) : null,
+      status          : selStatus.value,
+    };
+    let problem = "";
+    if (!fields.subject)                problem = "Subject is required.";
+    else if (!fields.title)             problem = "Title is required.";
+    else if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.due_date)) problem = "Enter a valid due date.";
+    else if (fields.due_date !== item.due_date && fields.due_date < getTodayIsoDate())
+                                        problem = "Due date can't be moved to the past.";
+    else if (fields.difficulty_level === null) problem = "Choose a difficulty (1–5).";
+    errEl.textContent = problem; if (problem) return;
+
+    const changed = Object.keys(fields).filter(k => String(fields[k]) !== String(item[k]));
+    if (!changed.length) { showToast("No changes to save."); return; }
+
+    if (changed.length === 1 && changed[0] === "status" && fields.status === "Completed") {
+      await markAssignmentComplete(item.id); return;
+    }
+    await saveAssignment(item, fields);
+  });
+
+  foot.append(errEl, spacer, delBtn, complBtn, saveBtn);
+  content.appendChild(foot);
+  inner.appendChild(content); drawer.appendChild(inner); etd.appendChild(drawer); etr.appendChild(etd);
+
+  const toggle = () => {
+    const nowOpen = state.editExpandedId !== item.id;
+    els.editBody.querySelectorAll(".item-row.is-open").forEach(r => {
+      r.classList.remove("is-open"); r.setAttribute("aria-expanded","false");
+      r.nextElementSibling?.classList.remove("open");
+    });
+    state.editExpandedId = nowOpen ? item.id : null;
+    tr.classList.toggle("is-open", nowOpen); tr.setAttribute("aria-expanded", String(nowOpen));
+    etr.classList.toggle("open", nowOpen);
+  };
+  tr.addEventListener("click", toggle);
+  tr.addEventListener("keydown", e => { if (e.key==="Enter"||e.key===" ") { e.preventDefault(); toggle(); } });
+  return [tr, etr];
+}
+
+function renderEditTable() {
+  const rows = getEditFiltered(); els.editBody.innerHTML = "";
+  els.editEmpty.classList.toggle("hidden", rows.length > 0);
+  els.editCountLabel.textContent = rows.length ? `${rows.length} of ${state.assignments.length}` : "";
+  if (!rows.length) return;
+  const frag = document.createDocumentFragment();
+  rows.forEach(item => frag.append(...buildEditRowPair(item)));
+  els.editBody.appendChild(frag);
+}
+
+function initEditPage() {
+  Object.assign(els, {
+    editBody: $("editBody"), editTableWrapper: $("editTableWrapper"),
+    editEmpty: $("editEmpty"), editCountLabel: $("editCountLabel"),
+    editSearchInput: $("editSearchInput"), editStatusFilter: $("editStatusFilter"),
+    editClearBtn: $("editClearBtn"),
+  });
+
+  page.render = renderEditTable;
+
+  els.editSearchInput.addEventListener("input",    e => { state.editSearch = e.target.value;  renderEditTable(); });
+  els.editStatusFilter.addEventListener("change",  e => { state.editStatus = e.target.value;  renderEditTable(); });
+  els.editClearBtn.addEventListener("click", () => {
+    state.editSearch = ""; state.editStatus = "all";
+    els.editSearchInput.value = ""; els.editStatusFilter.value = "all";
+    renderEditTable();
+  });
+
+  fetchAssignments();
+}
+
+/* ================================================================
+   ADD PAGE
+   ================================================================ */
+function initAddPage() {
+  const form = mountAddAssignmentForm($("addAssignmentMount"), {
+    getTodayIsoDate,
+    onCreate : createAssignment,
+    onError  : msg => showToast(msg, true, 6000),
+  });
+  form.focus();
+}
+
+/* ================================================================
+   BOOT
+   ================================================================ */
+mountChrome();
+els.toastContainer = $("toastContainer");
+
+if      (PAGE === "home") initHomePage();
+else if (PAGE === "view") initViewPage();
+else if (PAGE === "edit") initEditPage();
+else if (PAGE === "add")  initAddPage();
+
 api.loadingState.subscribe(applyLoadingUI);
 applyLoadingUI({ isLoading: false });
-fetchAssignments();
+
+window.AssignmentTracker = { loadAssignments: setAssignmentsFromArray, refresh: fetchAssignments };

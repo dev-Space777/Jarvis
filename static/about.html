@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>About JARVIS</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+
+<body>
+    <div class="page-watermark">
+        <svg class="watermark-svg" viewBox="0 0 200 200" fill="none">
+            <circle cx="100" cy="100" r="90" stroke="currentColor" stroke-width="2" stroke-dasharray="4 12"></circle>
+            <path d="M100 20 L100 180 M20 100 L180 100" stroke="currentColor" stroke-width="1"></path>
+        </svg>
+    </div>
+
+    <main class="app-shell">
+        <a href="index.html" class="back-link">← Back to Home</a>
+
+        <div class="view-head">
+            <div>
+                <h2>System Architecture</h2>
+                <p class="page-sub">Technical specifications and team overview.</p>
+            </div>
+        </div>
+
+        <!-- TECH STACK KPIs -->
+        <div class="kpi-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 24px;">
+            <div class="kpi-card">
+                <span class="kpi-label">Frontend</span>
+                <span class="kpi-value" style="font-size: 1.1rem; color: var(--accent);">Vanilla SPA</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-label">Backend</span>
+                <span class="kpi-value" style="font-size: 1.1rem; color: var(--accent);">Bare-Metal Java</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-label">Database</span>
+                <span class="kpi-value" style="font-size: 1.1rem; color: var(--accent);">PostgreSQL</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-label">API Routing</span>
+                <span class="kpi-value" style="font-size: 1.1rem; color: var(--accent);">Built-in HTTP</span>
+            </div>
+        </div>
+
+        <!-- TECHNICAL THEORY PANELS -->
+        <div class="panel" style="padding: 30px; margin-bottom: 24px;">
+            <h3
+                style="margin-top: 0; margin-bottom: 12px; color: var(--text); font-family: var(--serif); font-size: 1.3rem;">
+                JARVIS Core Engine</h3>
+            <p style="color: var(--text-muted); font-size: 0.9rem; line-height: 1.6; margin-bottom: 0;">
+                JARVIS is a priority-based assignment tracker designed to optimize student workflows.
+                Traditional to-do lists fail to account for the complex relationship between task difficulty and
+                deadline proximity.
+                By calculating a dynamic Priority Score using a custom algorithm, JARVIS ensures that high-effort,
+                imminent tasks automatically surface to the top of the board, allowing students to systematically tackle
+                their highest-risk assignments.
+            </p>
+
+            <h3
+                style="color: var(--text); font-family: var(--serif); margin-top: 36px; margin-bottom: 12px; font-size: 1.3rem;">
+                Data Access & Security</h3>
+            <p style="color: var(--text-muted); font-size: 0.9rem; line-height: 1.6; margin-bottom: 0;">
+                The application completely bypasses heavy ORMs like Hibernate in favor of a raw JDBC Data Access Object
+                (DAO).
+                This architectural choice grants absolute control over SQL execution plans, schema integrity, and
+                network transactions,
+                allowing the bare-metal Java backend to securely manage states such as completion toggles, creation, and
+                deletion via a custom RESTful API context router.
+            </p>
+        </div>
+
+        <!-- TEAM PANEL -->
+        <div class="panel" style="padding: 24px; text-align: center;">
+            <h4
+                style="margin: 0 0 12px 0; color: var(--text-muted); font-size: 0.75rem; letter-spacing: 2px; text-transform: uppercase;">
+                Engineering Team</h4>
+            <p style="margin: 0; color: var(--text); font-family: var(--sans); font-weight: 600; font-size: 1rem;">
+                Harsh <span style="color: var(--accent); margin: 0 8px;">•</span>
+                Antariksh <span style="color: var(--accent); margin: 0 8px;">•</span>
+                Arvind <span style="color: var(--accent); margin: 0 8px;">•</span>
+                Irfan
+            </p>
+        </div>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+</body>
+
+</html>

@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>JARVIS</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
+
 <body data-page="home" class="home-page">
   <div id="chrome"></div>
 
@@ -20,7 +22,9 @@
           <path d="M100 0v10M100 190v10M0 100h10M190 100h10" class="ring"></path>
         </svg>
         <div class="emblem-core">
-          <svg class="reactor" width="62" height="62"><use href="#arcReactor"/></svg>
+          <svg class="reactor" width="62" height="62">
+            <use href="#arcReactor" />
+          </svg>
         </div>
       </div>
 
@@ -32,8 +36,10 @@
     <nav class="action-row" aria-label="Navigate to section">
       <a class="action-tile" href="view.html">
         <span class="tile-icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="3" />
           </svg>
         </span>
         <span class="tile-body">
@@ -45,8 +51,10 @@
 
       <a class="action-tile" href="edit.html">
         <span class="tile-icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
           </svg>
         </span>
         <span class="tile-body">
@@ -58,13 +66,32 @@
 
       <a class="action-tile" href="add.html">
         <span class="tile-icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v8M8 12h8" />
           </svg>
         </span>
         <span class="tile-body">
           <span class="tile-title">Add Assignment</span>
           <span class="tile-desc">Capture something new with a due date and difficulty.</span>
+        </span>
+        <span class="tile-arrow" aria-hidden="true">→</span>
+      </a>
+
+      <!-- NEW BUTTON LINKING TO ABOUT PAGE -->
+      <a class="action-tile" href="about.html">
+        <span class="tile-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+            <line x1="8" y1="21" x2="16" y2="21"></line>
+            <line x1="12" y1="17" x2="12" y2="21"></line>
+          </svg>
+        </span>
+        <span class="tile-body">
+          <span class="tile-title">System Architecture</span>
+          <span class="tile-desc">View technical stack, core engine, and project team.</span>
         </span>
         <span class="tile-arrow" aria-hidden="true">→</span>
       </a>
@@ -74,4 +101,5 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
   <script type="module" src="/app.js"></script>
 </body>
+
 </html>

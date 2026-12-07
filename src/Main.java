@@ -29,6 +29,7 @@ public class Main {
 
         HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
 
+        // 1. API Route
         server.createContext("/api/assignments", (exchange -> {
             exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
             exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
@@ -73,7 +74,6 @@ public class Main {
                         difficulty = extractJsonValue(jsonPayload, "difficulty");
                     }
 
-                    // Passed as Strings as expected by AssignmentController
                     String result = ctrl.createAssignment(subject, title, dueDate, difficulty);
 
                     if (result.startsWith("Error:")) {
@@ -87,7 +87,6 @@ public class Main {
                 } else if ("DELETE".equals(method)) {
                     String path = exchange.getRequestURI().getPath();
                     String rawId = path.split("/")[3];
-                    // Strip out non-numeric characters like "ASG-" from the URL
                     int id = Integer.parseInt(rawId.replaceAll("[^0-9]", ""));
 
                     ctrl.deleteAssignment(id);
@@ -98,7 +97,6 @@ public class Main {
                 } else if ("PATCH".equals(method)) {
                     String path = exchange.getRequestURI().getPath();
                     String rawId = path.split("/")[3];
-                    // Strip out non-numeric characters like "ASG-" from the URL
                     int id = Integer.parseInt(rawId.replaceAll("[^0-9]", ""));
 
                     ctrl.markCompleted(id);
@@ -119,10 +117,18 @@ public class Main {
             os.close();
         }));
 
+        // 2. Upgraded Static File Route
         server.createContext("/", (exchange -> {
             String path = exchange.getRequestURI().getPath();
-            if (path.equals("/"))
+
+            if (path.equals("/")) {
                 path = "/index.html";
+            } else if (!path.contains(".")) {
+                // Automatically append .html if the browser asks for a path without an
+                // extension
+                path = path + ".html";
+            }
+
             Path filePath = Paths.get("static" + path);
 
             if (Files.exists(filePath)) {
@@ -146,7 +152,12 @@ public class Main {
                 os.write(bytes);
                 os.close();
             } else {
-                exchange.sendResponseHeaders(404, -1);
+                // Send an actual 404 message so it's easier to debug in the future
+                String notFound = "404 File Not Found: " + filePath.toString();
+                exchange.sendResponseHeaders(404, notFound.getBytes().length);
+                OutputStream os = exchange.getResponseBody();
+                os.write(notFound.getBytes());
+                os.close();
             }
         }));
 

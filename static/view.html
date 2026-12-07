@@ -30,6 +30,16 @@
 
     <div id="focus-widget" class="focus-widget hidden" aria-live="polite"></div>
 
+    <div class="progress-wrap" aria-label="Completion progress">
+      <div class="progress-header">
+        <span class="progress-label">Overall Completion</span>
+        <span id="progressPercent" class="progress-percent">0% (0/0)</span>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+    </div>
+
     <div class="kpi-grid" aria-label="Assignment summary">
       <button class="kpi-card" type="button" data-quick-filter="all">
         <span class="kpi-label">Total</span>
@@ -76,6 +86,7 @@
         <option value="low">Low (1–4)</option>
       </select>
       <button id="clearFiltersBtn" class="btn btn-quiet btn-sm" type="button">Reset</button>
+      <button id="exportCsvBtn" class="btn btn-quiet btn-sm btn-export" type="button" title="Export assignments to CSV">Export Data</button>
     </div>
 
     <div class="panel">

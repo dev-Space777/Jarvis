@@ -522,13 +522,14 @@ function initViewPage() {
     kpiPending: $("kpiPending"), kpiCompleted: $("kpiCompleted"),
   });
 
-  page.render = () => { renderFocusWidget(); populateSubjectOptions(); renderKpis(); renderSortInds(); renderViewTable(); };
+  page.render = () => { renderProgressBar(); renderFocusWidget(); populateSubjectOptions(); renderKpis(); renderSortInds(); renderViewTable(); };
 
   els.searchInput.addEventListener("input",    e => { state.search   = e.target.value; renderViewTable(); });
   els.subjectFilter.addEventListener("change", e => { state.subject  = e.target.value; page.render(); });
   els.statusFilter.addEventListener("change",  e => { state.status   = e.target.value; page.render(); });
   els.priorityFilter.addEventListener("change",e => { state.priority = e.target.value; page.render(); });
   els.clearFiltersBtn.addEventListener("click", resetViewFilters);
+  $("exportCsvBtn")?.addEventListener("click", exportAssignmentsCsv);
   els.emptyResetBtn.addEventListener("click",   resetViewFilters);
 
   document.querySelectorAll("th.sortable").forEach(th => {
@@ -838,10 +839,102 @@ function launchConfetti() {
 }
 
 /* ================================================================
+   POWER USER FEATURES (Shortcuts, CSV Export, Progress Bar)
+   ================================================================ */
+function renderProgressBar() {
+  const fill  = $("progressFill");
+  const label = $("progressPercent");
+  const track = $("progressTrack");
+  if (!fill || !label) return;
+
+  const total     = state.assignments.length;
+  const completed = state.assignments.filter(isCompleted).length;
+  const pct       = total ? Math.round((completed / total) * 100) : 0;
+
+  fill.style.width = `${pct}%`;
+  label.textContent = `${pct}% (${completed}/${total})`;
+  if (track) track.setAttribute("aria-valuenow", String(pct));
+}
+
+function exportAssignmentsCsv() {
+  const rows = state.assignments;
+  if (!rows.length) {
+    showToast("No assignments to export.", true);
+    return;
+  }
+
+  const esc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const headers = ["ID", "Subject", "Title", "Due Date", "Priority", "Status"];
+  const lines = [
+    headers.join(","),
+    ...rows.map(a => [
+      esc(a.id),
+      esc(a.subject),
+      esc(a.title),
+      esc(a.due_date),
+      esc(a.priority_score),
+      esc(a.status),
+    ].join(","))
+  ];
+
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url  = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `jarvis-assignments-${getTodayIsoDate()}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  showToast(`Exported ${rows.length} assignment${rows.length === 1 ? "" : "s"} to CSV`);
+}
+
+function initKeyboardShortcuts() {
+  document.addEventListener("keydown", e => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable;
+
+    if (e.key === "/" && !isTyping) {
+      const search = $("searchInput") || $("editSearchInput");
+      if (search) {
+        e.preventDefault();
+        search.focus();
+        search.select();
+      }
+      return;
+    }
+
+    if ((e.key === "n" || e.key === "N") && !isTyping && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      if (PAGE === "add") {
+        document.querySelector("#addAssignmentMount input")?.focus();
+      } else {
+        window.location.href = "add.html";
+      }
+      return;
+    }
+
+    if (e.key === "Escape") {
+      state.expandedId = null;
+      state.editExpandedId = null;
+      document.querySelectorAll(".item-row.is-open").forEach(r => {
+        r.classList.remove("is-open");
+        r.setAttribute("aria-expanded", "false");
+      });
+      document.querySelectorAll(".detail-row.open, .edit-detail-row.open").forEach(d => d.classList.remove("open"));
+      if (document.activeElement && typeof document.activeElement.blur === "function") {
+        document.activeElement.blur();
+      }
+    }
+  });
+}
+
+/* ================================================================
    BOOT
    ================================================================ */
 mountChrome();
 els.toastContainer = $("toastContainer");
+initKeyboardShortcuts();
 
 if      (PAGE === "home") initHomePage();
 else if (PAGE === "view") initViewPage();

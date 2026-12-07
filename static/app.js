@@ -255,6 +255,7 @@ async function markAssignmentComplete(id) {
     );
     state.assignments = state.assignments.map(a => a.id === id ? { ...a, status:"Completed" } : a);
     page.render();
+    launchConfetti();
     showToast(`Marked ${id} as Completed`);
   } catch (err) { showToast(`Could not complete ${id}: ${errMsg(err)}`, true); }
 }
@@ -426,10 +427,20 @@ function buildViewRowPair(item) {
   tr.className = `item-row${done?" row-completed":over?" row-overdue":""}${open?" is-open":""}`;
   tr.tabIndex = 0; tr.setAttribute("role","button"); tr.setAttribute("aria-expanded", String(open));
 
-  const tdS  = document.createElement("td"); tdS.append(span("▶","chev"), span(item.subject,"subject-tag"));
+  const subjectColor = getSubjectColor(item.subject);
+  const subjectTag   = span(item.subject, "subject-tag");
+  subjectTag.style.color = subjectColor;
+
+  const tdS  = document.createElement("td");
+  tdS.style.borderLeft = `4px solid ${subjectColor}`;
+  tdS.append(span("▶","chev"), subjectTag);
+
   const tdT  = document.createElement("td"); tdT.appendChild(span(item.title,"title-text"));
   const tdD  = document.createElement("td"); tdD.appendChild(span(formatDate(item.due_date),"due-main"));
-  if (over) tdD.appendChild(span("Overdue","due-flag"));
+  if (!done) {
+    const timeTag = getTimeRemainingTag(item.due_date);
+    if (timeTag) tdD.appendChild(span(timeTag.text, `time-tag ${timeTag.cls}`));
+  }
   const tdSt = document.createElement("td"); tdSt.appendChild(span(item.status,`status-pill ${statusClass(item.status)}`));
   tr.append(tdS, tdT, tdD, tdSt);
 
@@ -511,7 +522,7 @@ function initViewPage() {
     kpiPending: $("kpiPending"), kpiCompleted: $("kpiCompleted"),
   });
 
-  page.render = () => { populateSubjectOptions(); renderKpis(); renderSortInds(); renderViewTable(); };
+  page.render = () => { renderFocusWidget(); populateSubjectOptions(); renderKpis(); renderSortInds(); renderViewTable(); };
 
   els.searchInput.addEventListener("input",    e => { state.search   = e.target.value; renderViewTable(); });
   els.subjectFilter.addEventListener("change", e => { state.subject  = e.target.value; page.render(); });
@@ -568,10 +579,20 @@ function buildEditRowPair(item) {
   tr.className = `item-row${done?" row-completed":over?" row-overdue":""}${open?" is-open":""}`;
   tr.tabIndex = 0; tr.setAttribute("role","button"); tr.setAttribute("aria-expanded", String(open));
 
-  const tdS  = document.createElement("td"); tdS.append(span("▶","chev"), span(item.subject,"subject-tag"));
+  const subjectColor = getSubjectColor(item.subject);
+  const subjectTag   = span(item.subject, "subject-tag");
+  subjectTag.style.color = subjectColor;
+
+  const tdS  = document.createElement("td");
+  tdS.style.borderLeft = `4px solid ${subjectColor}`;
+  tdS.append(span("▶","chev"), subjectTag);
+
   const tdT  = document.createElement("td"); tdT.appendChild(span(item.title,"title-text"));
   const tdD  = document.createElement("td"); tdD.appendChild(span(formatDate(item.due_date),"due-main"));
-  if (over) tdD.appendChild(span("Overdue","due-flag"));
+  if (!done) {
+    const timeTag = getTimeRemainingTag(item.due_date);
+    if (timeTag) tdD.appendChild(span(timeTag.text, `time-tag ${timeTag.cls}`));
+  }
   const tdSt = document.createElement("td"); tdSt.appendChild(span(item.status,`status-pill ${statusClass(item.status)}`));
   tr.append(tdS, tdT, tdD, tdSt);
 
@@ -709,6 +730,111 @@ function initAddPage() {
     onError  : msg => showToast(msg, true, 6000),
   });
   form.focus();
+}
+
+/* ================================================================
+   PRESENTATION ENHANCEMENTS (Focus Widget, Time Tags, Subject Color, Confetti)
+   ================================================================ */
+const SUBJECT_PALETTE = [
+  "#38bdf8", "#a78bfa", "#f472b6", "#34d399",
+  "#fbbf24", "#fb7185", "#22d3ee", "#818cf8"
+];
+
+function getSubjectColor(subject) {
+  const str = String(subject || "General");
+  let hash = 5381;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) + hash) + str.charCodeAt(i);
+  }
+  return SUBJECT_PALETTE[Math.abs(hash) % SUBJECT_PALETTE.length];
+}
+
+function getTimeRemainingTag(dueDateStr) {
+  if (!dueDateStr) return null;
+  const dueMs = new Date(`${dueDateStr}T23:59:59`).getTime();
+  if (Number.isNaN(dueMs)) return null;
+
+  const diffMs    = dueMs - Date.now();
+  const diffHours = Math.round(diffMs / 36e5);
+  const diffDays  = Math.floor(diffMs / 864e5);
+
+  if (diffMs < 0) {
+    const absHours = Math.max(1, Math.abs(diffHours));
+    const absDays  = Math.floor(Math.abs(diffMs) / 864e5);
+    const label    = absDays >= 1
+      ? `Overdue by ${absDays} day${absDays === 1 ? "" : "s"}`
+      : `Overdue by ${absHours} hour${absHours === 1 ? "" : "s"}`;
+    return { text: label, cls: "time-urgent" };
+  }
+  if (diffDays === 0) return { text: "Due today", cls: "time-urgent" };
+  if (diffDays <= 3)  return { text: `Due in ${diffDays} day${diffDays === 1 ? "" : "s"}`, cls: "time-soon" };
+  return { text: `Due in ${diffDays} days`, cls: "time-safe" };
+}
+
+function renderFocusWidget() {
+  const host = $("focus-widget");
+  if (!host) return;
+
+  const pending = state.assignments
+    .filter(a => !isCompleted(a))
+    .sort((a, b) => (b.priority_score - a.priority_score) || String(a.due_date).localeCompare(String(b.due_date)));
+
+  const top = pending[0];
+  if (!top) {
+    host.classList.add("hidden");
+    host.innerHTML = "";
+    return;
+  }
+
+  host.classList.remove("hidden");
+  host.innerHTML = "";
+
+  const left = document.createElement("div");
+  left.className = "focus-widget-left";
+
+  const eyebrow = span("Next Up · Highest Priority", "focus-eyebrow");
+  const titleRow = document.createElement("div");
+  titleRow.className = "focus-title-row";
+
+  const subj = span(top.subject, "subject-tag");
+  subj.style.color = getSubjectColor(top.subject);
+  const title = document.createElement("h3");
+  title.className = "focus-title";
+  title.textContent = top.title;
+  titleRow.append(subj, title);
+
+  const meta = document.createElement("div");
+  meta.className = "focus-meta";
+  meta.append(span(`Priority: ${top.priority_score}/10`, "focus-score"));
+  meta.append(span(`Due ${formatDate(top.due_date)}`));
+  const timeTag = getTimeRemainingTag(top.due_date);
+  if (timeTag) meta.append(span(timeTag.text, `time-tag ${timeTag.cls}`));
+
+  left.append(eyebrow, titleRow, meta);
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "btn btn-sm btn-complete";
+  btn.textContent = "✓ Mark Complete";
+  btn.addEventListener("click", () => markAssignmentComplete(top.id));
+
+  host.append(left, btn);
+}
+
+function launchConfetti() {
+  const colors = ["#38bdf8", "#52dcff", "#6fc294", "#e3b653", "#f472b6", "#a78bfa"];
+  for (let i = 0; i < 36; i++) {
+    const piece = document.createElement("span");
+    piece.className = "confetti-piece";
+    const angle = Math.random() * Math.PI * 2;
+    const dist  = 90 + Math.random() * 200;
+    piece.style.backgroundColor = colors[i % colors.length];
+    piece.style.setProperty("--dx", `${Math.cos(angle) * dist}px`);
+    piece.style.setProperty("--dy", `${Math.sin(angle) * dist - 60}px`);
+    piece.style.setProperty("--rot", `${Math.round(Math.random() * 540 - 270)}deg`);
+    document.body.appendChild(piece);
+    setTimeout(() => piece.remove(), 1200);
+  }
 }
 
 /* ================================================================

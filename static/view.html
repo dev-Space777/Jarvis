@@ -30,13 +30,20 @@
 
     <div id="focus-widget" class="focus-widget hidden" aria-live="polite"></div>
 
-    <div class="progress-wrap" aria-label="Completion progress">
-      <div class="progress-header">
-        <span class="progress-label">Overall Completion</span>
-        <span id="progressPercent" class="progress-percent">0% (0/0)</span>
+    <div class="analytics-grid">
+      <div class="progress-wrap" aria-label="Completion progress">
+        <div class="progress-header">
+          <span class="progress-label">Overall Completion</span>
+          <span id="progressPercent" class="progress-percent">0% (0/0)</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
       </div>
-      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
-        <div id="progressFill" class="progress-fill"></div>
+
+      <div class="chart-card" aria-label="Priority distribution">
+        <canvas id="priorityChart" width="200" height="200" style="width:110px;height:110px;" aria-label="Assignments by priority donut chart"></canvas>
+        <div id="chartLegend" class="chart-legend"></div>
       </div>
     </div>
 

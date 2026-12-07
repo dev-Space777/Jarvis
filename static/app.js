@@ -20,6 +20,8 @@ const api          = new JarvisApiService(API_BASE_URL);
 
 const JAVA_SCORE_TO_UI_SCALE = 10;
 const DEMO_KEY    = "jarvisDemoAssignments";
+const CACHE_KEY   = "jarvisAssignmentsCache";
+const THEME_KEY   = "jarvisTheme";
 const PAGE        = document.body.dataset.page || "home";
 const STATUSES    = ["Not Started", "In Progress", "Completed"];
 const DIFFICULTIES = [
@@ -73,8 +75,13 @@ function mountChrome() {
           </span>
           <span class="brand-name">JARVIS</span>
         </a>
+        <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to light mode" aria-pressed="false">
+          <span class="theme-icon" aria-hidden="true">☀</span>
+          <span class="theme-text">Light</span>
+        </button>
       </div>
     </header>`;
+  initTheme();
 }
 
 /* ----------------------------------------------------------------
@@ -229,20 +236,48 @@ async function withFallback(backendCall, demoCall) {
 /* ----------------------------------------------------------------
    DATA ACTIONS
    ---------------------------------------------------------------- */
+function readCache() {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch (_) { return null; }
+}
+
+function writeCache(list) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(list)); } catch (_) {}
+}
+
 function setAssignmentsFromArray(arr) {
   if (!Array.isArray(arr)) throw new Error("Expected an array.");
   state.assignments = arr.map(normalizeItem);
+  writeCache(state.assignments);
   page.render();
 }
 
 async function fetchAssignments() {
   if (api.loadingState.isLoading) return;
+  const cached = readCache();
+  let cachedJson = null;
+  if (cached && cached.length) {
+    state.assignments = cached.map(normalizeItem);
+    cachedJson = JSON.stringify(state.assignments);
+    page.render();
+  }
+
   try {
     const list = await withFallback(
       () => api.fetchAssignments(),
       () => loadDemo().map(demoToItem)
     );
-    setAssignmentsFromArray(list);
+    const fresh     = list.map(normalizeItem);
+    const freshJson = JSON.stringify(fresh);
+    if (freshJson !== cachedJson) {
+      state.assignments = fresh;
+      writeCache(fresh);
+      page.render();
+    }
   } catch (err) { showToast(`Failed to load: ${errMsg(err)}`, true); }
 }
 
@@ -254,6 +289,7 @@ async function markAssignmentComplete(id) {
       () => saveDemo(loadDemo().map(r => r.id === id ? { ...r, status:"Completed" } : r))
     );
     state.assignments = state.assignments.map(a => a.id === id ? { ...a, status:"Completed" } : a);
+    writeCache(state.assignments);
     page.render();
     launchConfetti();
     showToast(`Marked ${id} as Completed`);
@@ -269,6 +305,7 @@ async function deleteAssignment(id) {
       () => saveDemo(loadDemo().filter(r => r.id !== id))
     );
     state.assignments = state.assignments.filter(a => a.id !== id);
+    writeCache(state.assignments);
     if (state.expandedId     === id) state.expandedId     = null;
     if (state.editExpandedId === id) state.editExpandedId = null;
     page.render();
@@ -297,7 +334,9 @@ async function createAssignment(payload) {
     );
   } catch (err) { throw new Error(errMsg(err)); }
   if (created && !state.assignments.some(a => a.id === created.id)) {
-    state.assignments.push(normalizeItem(created)); page.render();
+    state.assignments.push(normalizeItem(created));
+    writeCache(state.assignments);
+    page.render();
   } else { await fetchAssignments(); }
   showToast(`Added ${created?.id ?? "assignment"}`);
 }
@@ -326,6 +365,7 @@ async function saveAssignment(item, fields) {
       }
     );
     state.assignments = state.assignments.map(a => a.id === item.id ? updated : a);
+    writeCache(state.assignments);
     state.editExpandedId = null;
     page.render();
     showToast(updated.id === item.id ? `Saved ${item.id}` : `Saved ${item.id} → ${updated.id}`);
@@ -522,7 +562,7 @@ function initViewPage() {
     kpiPending: $("kpiPending"), kpiCompleted: $("kpiCompleted"),
   });
 
-  page.render = () => { renderProgressBar(); renderFocusWidget(); populateSubjectOptions(); renderKpis(); renderSortInds(); renderViewTable(); };
+  page.render = () => { renderProgressBar(); renderPriorityChart(); renderFocusWidget(); populateSubjectOptions(); renderKpis(); renderSortInds(); renderViewTable(); };
 
   els.searchInput.addEventListener("input",    e => { state.search   = e.target.value; renderViewTable(); });
   els.subjectFilter.addEventListener("change", e => { state.subject  = e.target.value; page.render(); });
@@ -926,6 +966,108 @@ function initKeyboardShortcuts() {
         document.activeElement.blur();
       }
     }
+  });
+}
+
+/* ================================================================
+   SHOWSTOPPER FEATURES (Canvas Donut Chart & Theme Toggle)
+   ================================================================ */
+function renderPriorityChart() {
+  const canvas = $("priorityChart");
+  if (!canvas || !canvas.getContext) return;
+
+  const ctx = canvas.getContext("2d");
+  const css = getComputedStyle(document.documentElement);
+  const cHigh  = css.getPropertyValue("--prio-high").trim()     || "#f08a52";
+  const cMed   = css.getPropertyValue("--prio-med").trim()      || "#e3b653";
+  const cLow   = css.getPropertyValue("--prio-low").trim()      || "#7bb5c2";
+  const cTrack = css.getPropertyValue("--surface-muted").trim() || "#23262a";
+  const cText  = css.getPropertyValue("--text").trim()          || "#eeece7";
+  const cMuted = css.getPropertyValue("--text-muted").trim()    || "#9fa3a8";
+
+  const counts = { high: 0, medium: 0, low: 0 };
+  state.assignments.forEach(a => { counts[getPriorityTier(a.priority_score).key]++; });
+  const total = state.assignments.length;
+
+  const size = 200;
+  const cx = size / 2, cy = size / 2, r = 74, lineW = 24;
+  ctx.clearRect(0, 0, size, size);
+
+  if (!total) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = cTrack;
+    ctx.lineWidth = lineW;
+    ctx.stroke();
+  } else {
+    const slices = [
+      { label: "High",   val: counts.high,   color: cHigh },
+      { label: "Medium", val: counts.medium, color: cMed  },
+      { label: "Low",    val: counts.low,    color: cLow  },
+    ].filter(s => s.val > 0);
+
+    let angle = -Math.PI / 2;
+    const gap = slices.length > 1 ? 0.04 : 0;
+    slices.forEach(s => {
+      const span = (s.val / total) * (Math.PI * 2);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, angle + gap / 2, angle + span - gap / 2);
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = lineW;
+      ctx.lineCap = "round";
+      ctx.stroke();
+      angle += span;
+    });
+  }
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = cText;
+  ctx.font = "700 32px Inter, system-ui, sans-serif";
+  ctx.fillText(String(total), cx, cy - 8);
+  ctx.fillStyle = cMuted;
+  ctx.font = "600 13px Inter, system-ui, sans-serif";
+  ctx.fillText(total === 1 ? "Task" : "Tasks", cx, cy + 18);
+
+  const legend = $("chartLegend");
+  if (legend) {
+    legend.innerHTML = [
+      ["High",   counts.high,   cHigh],
+      ["Medium", counts.medium, cMed],
+      ["Low",    counts.low,    cLow],
+    ].map(([name, val, color]) => `
+      <div class="legend-item">
+        <span><span class="legend-dot" style="background:${color}"></span>${name}</span>
+        <span class="legend-val">${val}</span>
+      </div>`).join("");
+  }
+}
+
+function applyTheme(theme) {
+  const isLight = theme === "light";
+  document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
+  try { localStorage.setItem(THEME_KEY, isLight ? "light" : "dark"); } catch (_) {}
+
+  const btn = $("themeToggle");
+  if (btn) {
+    btn.setAttribute("aria-pressed", String(isLight));
+    btn.setAttribute("aria-label", isLight ? "Switch to dark mode" : "Switch to light mode");
+    const icon = btn.querySelector(".theme-icon");
+    const text = btn.querySelector(".theme-text");
+    if (icon) icon.textContent = isLight ? "☾" : "☀";
+    if (text) text.textContent = isLight ? "Dark" : "Light";
+  }
+  renderPriorityChart();
+}
+
+function initTheme() {
+  let saved = "dark";
+  try { saved = localStorage.getItem(THEME_KEY) || "dark"; } catch (_) {}
+  applyTheme(saved);
+
+  $("themeToggle")?.addEventListener("click", () => {
+    const current = document.documentElement.getAttribute("data-theme");
+    applyTheme(current === "light" ? "dark" : "light");
   });
 }
 

@@ -46,6 +46,166 @@
             </div>
         </div>
 
+        <!-- ARCHITECTURE DIAGRAM -->
+        <div class="panel" style="padding: 24px 24px 20px; margin-bottom: 24px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+                <h3 style="margin: 0; color: var(--text); font-family: var(--serif); font-size: 1.15rem;">
+                    Request &amp; Data Flow
+                </h3>
+                <span style="font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">
+                    End-to-End Pipeline
+                </span>
+            </div>
+
+            <svg viewBox="0 0 960 250" width="100%" height="auto" role="img"
+                 aria-label="JARVIS System Architecture: Frontend to API Layer to JDBC DAO to PostgreSQL"
+                 style="display: block; overflow: visible;">
+                <defs>
+                    <filter id="arc-node-glow" x="-25%" y="-25%" width="150%" height="150%">
+                        <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="var(--arc-glow)" flood-opacity="0.55" />
+                    </filter>
+                    <filter id="line-glow" x="-20%" y="-20%" width="140%" height="140%">
+                        <feDropShadow dx="0" dy="0" stdDeviation="2.5" flood-color="var(--accent)" flood-opacity="0.65" />
+                    </filter>
+                    <linearGradient id="api-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="rgba(82, 220, 255, 0.14)" />
+                        <stop offset="100%" stop-color="rgba(56, 189, 248, 0.04)" />
+                    </linearGradient>
+                    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                        <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--accent)" />
+                    </marker>
+                </defs>
+
+                <style>
+                    .arch-flow-line {
+                        stroke: var(--accent);
+                        stroke-width: 2;
+                        stroke-dasharray: 6 6;
+                        fill: none;
+                        filter: url(#line-glow);
+                        animation: arch-dash 1.4s linear infinite;
+                    }
+                    .arch-return-line {
+                        stroke: var(--border-strong);
+                        stroke-width: 1.3;
+                        stroke-dasharray: 4 5;
+                        fill: none;
+                        animation: arch-dash-rev 2.2s linear infinite;
+                    }
+                    .arch-api-ring {
+                        animation: api-pulse 3s ease-in-out infinite;
+                    }
+                    @keyframes arch-dash {
+                        to { stroke-dashoffset: -24; }
+                    }
+                    @keyframes arch-dash-rev {
+                        to { stroke-dashoffset: 18; }
+                    }
+                    @keyframes api-pulse {
+                        0%, 100% { opacity: 0.75; }
+                        50% { opacity: 1; }
+                    }
+                </style>
+
+                <!-- Subtle background grid dots -->
+                <rect x="0" y="0" width="960" height="250" rx="10" fill="rgba(15, 17, 19, 0.45)" stroke="var(--border)" stroke-width="1" />
+
+                <!-- ── CONNECTOR 1: Frontend → API Layer ── -->
+                <line x1="210" y1="114" x2="274" y2="114" class="arch-flow-line" marker-end="url(#arrow-accent)" />
+                <line x1="274" y1="136" x2="210" y2="136" class="arch-return-line" />
+                <text x="242" y="102" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="10" font-weight="600">HTTP / JSON</text>
+                <text x="242" y="152" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="9.5" opacity="0.75">:8080</text>
+
+                <!-- ── CONNECTOR 2: API Layer → JDBC DAO ── -->
+                <line x1="486" y1="114" x2="550" y2="114" class="arch-flow-line" marker-end="url(#arrow-accent)" />
+                <line x1="550" y1="136" x2="486" y2="136" class="arch-return-line" />
+                <text x="518" y="102" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="10" font-weight="600">Service</text>
+                <text x="518" y="152" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="9.5" opacity="0.75">Priority</text>
+
+                <!-- ── CONNECTOR 3: JDBC DAO → PostgreSQL ── -->
+                <line x1="744" y1="114" x2="796" y2="114" class="arch-flow-line" marker-end="url(#arrow-accent)" />
+                <line x1="796" y1="136" x2="744" y2="136" class="arch-return-line" />
+                <text x="770" y="102" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="10" font-weight="600">JDBC</text>
+                <text x="770" y="152" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="9.5" opacity="0.75">SQL</text>
+
+                <!-- ── NODE 1: FRONTEND (ARVIND) ── -->
+                <g transform="translate(24, 48)">
+                    <rect width="186" height="154" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+                    <!-- Browser icon -->
+                    <rect x="146" y="14" width="24" height="18" rx="3" fill="none" stroke="var(--text-muted)" stroke-width="1.3" />
+                    <line x1="146" y1="20" x2="170" y2="20" stroke="var(--text-muted)" stroke-width="1.2" />
+
+                    <text x="14" y="60" fill="var(--text)" font-family="var(--serif)" font-size="16" font-weight="600">Frontend UI</text>
+                    <text x="14" y="79" fill="var(--text-muted)" font-family="var(--sans)" font-size="11">Vanilla SPA</text>
+
+                    <line x1="14" y1="94" x2="172" y2="94" stroke="var(--border)" stroke-width="1" />
+                    <text x="14" y="113" fill="var(--text-muted)" font-family="var(--sans)" font-size="10.5">HTML5 · CSS3 · ES6</text>
+                    <text x="14" y="131" fill="var(--accent)" font-family="var(--sans)" font-size="10.5" font-weight="600">JarvisApiService.js</text>
+                </g>
+
+                <!-- ── NODE 2: API LAYER (HARSH) - CENTRAL FOCUS ── -->
+                <g transform="translate(278, 36)" filter="url(#arc-node-glow)">
+                    <rect class="arch-api-ring" width="208" height="178" rx="12" fill="var(--surface)" stroke="var(--arc)" stroke-width="1.8" />
+                    <rect width="208" height="178" rx="12" fill="url(#api-grad)" pointer-events="none" />
+
+                    <rect x="132" y="15" width="60" height="20" rx="10" fill="rgba(15, 17, 19, 0.7)" stroke="var(--border-strong)" stroke-width="1" />
+                    <text x="162" y="28.5" text-anchor="middle" fill="var(--text)" font-family="var(--sans)" font-size="9.5" font-weight="600">CORE API</text>
+
+                    <text x="16" y="61" fill="var(--text)" font-family="var(--serif)" font-size="17" font-weight="600">Java HTTP Server</text>
+                    <text x="16" y="80" fill="var(--text-muted)" font-family="var(--sans)" font-size="11">AssignmentController</text>
+
+                    <line x1="16" y1="95" x2="192" y2="95" stroke="var(--border-strong)" stroke-width="1" />
+
+                    <!-- HTTP Verb Pills -->
+                    <rect x="16" y="108" width="40" height="20" rx="4" fill="rgba(111, 194, 148, 0.14)" stroke="rgba(111, 194, 148, 0.4)" stroke-width="1" />
+                    <text x="36" y="121.5" text-anchor="middle" fill="var(--success)" font-family="var(--sans)" font-size="9.5" font-weight="700">GET</text>
+
+                    <rect x="61" y="108" width="44" height="20" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-opacity="0.45" stroke-width="1" />
+                    <text x="83" y="121.5" text-anchor="middle" fill="var(--accent)" font-family="var(--sans)" font-size="9.5" font-weight="700">POST</text>
+
+                    <rect x="110" y="108" width="46" height="20" rx="4" fill="rgba(227, 182, 83, 0.14)" stroke="rgba(227, 182, 83, 0.4)" stroke-width="1" />
+                    <text x="133" y="121.5" text-anchor="middle" fill="var(--warning)" font-family="var(--sans)" font-size="9.5" font-weight="700">PATCH</text>
+
+                    <rect x="161" y="108" width="32" height="20" rx="4" fill="rgba(240, 138, 126, 0.14)" stroke="rgba(240, 138, 126, 0.4)" stroke-width="1" />
+                    <text x="177" y="121.5" text-anchor="middle" fill="var(--danger)" font-family="var(--sans)" font-size="9.5" font-weight="700">DEL</text>
+
+                    <text x="16" y="151" fill="var(--text-muted)" font-family="var(--sans)" font-size="10.5">Priority Engine &amp; Routing</text>
+                    <text x="16" y="166" fill="var(--arc)" font-family="var(--sans)" font-size="10" font-weight="600">/api/assignments</text>
+                </g>
+
+                <!-- ── NODE 3: DATA ACCESS (ANTARIKSH) ── -->
+                <g transform="translate(554, 48)">
+                    <rect width="190" height="154" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+                    <!-- Layers icon -->
+                    <polygon points="160,14 172,20 160,26 148,20" fill="none" stroke="var(--text-muted)" stroke-width="1.2" />
+                    <polyline points="148,25 160,31 172,25" fill="none" stroke="var(--text-muted)" stroke-width="1.2" />
+
+                    <text x="14" y="60" fill="var(--text)" font-family="var(--serif)" font-size="16" font-weight="600">Data Access</text>
+                    <text x="14" y="79" fill="var(--text-muted)" font-family="var(--sans)" font-size="11">Raw JDBC DAO Layer</text>
+
+                    <line x1="14" y1="94" x2="176" y2="94" stroke="var(--border)" stroke-width="1" />
+                    <text x="14" y="113" fill="var(--text-muted)" font-family="var(--sans)" font-size="10.5">JdbcAssignmentDAO</text>
+                    <text x="14" y="131" fill="var(--accent)" font-family="var(--sans)" font-size="10.5" font-weight="600">DatabaseConnection</text>
+                </g>
+
+                <!-- ── NODE 4: DATABASE (POSTGRESQL) ── -->
+                <g transform="translate(800, 48)">
+                    <rect width="136" height="154" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+                    <!-- Cylinder icon -->
+                    <ellipse cx="68" cy="30" rx="22" ry="7" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.3" />
+                    <path d="M 46 30 L 46 50 A 22 7 0 0 0 90 50 L 90 30" fill="none" stroke="var(--accent)" stroke-width="1.3" />
+                    <path d="M 46 40 A 22 7 0 0 0 90 40" fill="none" stroke="var(--accent)" stroke-opacity="0.55" stroke-width="1" />
+
+                    <text x="68" y="78" text-anchor="middle" fill="var(--text)" font-family="var(--serif)" font-size="15.5" font-weight="600">PostgreSQL</text>
+                    <text x="68" y="96" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="10.5">Relational Store</text>
+
+                    <line x1="14" y1="108" x2="122" y2="108" stroke="var(--border)" stroke-width="1" />
+                    <text x="68" y="127" text-anchor="middle" fill="var(--text-muted)" font-family="var(--sans)" font-size="10">assignments</text>
+                    <text x="68" y="143" text-anchor="middle" fill="var(--accent)" font-family="var(--sans)" font-size="9.5" font-weight="600">localhost:5432</text>
+                </g>
+            </svg>
+        </div>
+
         <!-- TECHNICAL THEORY PANELS -->
         <div class="panel" style="padding: 30px; margin-bottom: 24px;">
             <h3

@@ -12,16 +12,19 @@ public class Assignment {
     private int id;
     private String subject;
     private String title;
-    private LocalDate dueDate; // upgraded from String
-    private int difficultyLevel; // 1 (easy) – 5 (hard)
-    private double priorityScore; // computed by the service layer
+    private LocalDate dueDate;
+    private int difficultyLevel;     // 1 (easy) – 5 (hard)
+    private double priorityScore;    // computed by the service layer
     private boolean completed;
 
     // ── Constructors ──────────────────────────────────────────
 
+    public Assignment() {
+    }
+
     /** Full constructor used when restoring from the database. */
     public Assignment(int id, String subject, String title,
-            LocalDate dueDate, int difficultyLevel) {
+                      LocalDate dueDate, int difficultyLevel) {
         this.id = id;
         this.subject = subject;
         this.title = title;
@@ -36,35 +39,21 @@ public class Assignment {
         this(id, subject, title, dueDate, 3);
     }
 
+    /** Convenience constructor accepting an ISO-8601 date string. */
+    public Assignment(String subject, String title, String dueDate, int difficultyLevel) {
+        this(0, subject, title, LocalDate.parse(dueDate), difficultyLevel);
+    }
+
     // ── Getters ───────────────────────────────────────────────
 
-    public int getId() {
-        return id;
-    }
-
-    public String getSubject() {
-        return subject;
-    }
-
-    public String getTitle() {
-        return title;
-    }
-
-    public LocalDate getDueDate() {
-        return dueDate;
-    }
-
-    public int getDifficultyLevel() {
-        return difficultyLevel;
-    }
-
-    public double getPriorityScore() {
-        return priorityScore;
-    }
-
-    public boolean isCompleted() {
-        return completed;
-    }
+    public int getId()               { return id; }
+    public String getSubject()       { return subject; }
+    public String getTitle()         { return title; }
+    public LocalDate getDueDate()    { return dueDate; }
+    public int getDifficultyLevel()  { return difficultyLevel; }
+    public int getDifficulty()       { return difficultyLevel; }
+    public double getPriorityScore() { return priorityScore; }
+    public boolean isCompleted()     { return completed; }
 
     // ── Setters (with validation) ─────────────────────────────
 
@@ -93,6 +82,10 @@ public class Assignment {
                     "difficultyLevel must be between 1 and 5, got: " + difficultyLevel);
         }
         this.difficultyLevel = difficultyLevel;
+    }
+
+    public void setDifficulty(int difficulty) {
+        setDifficultyLevel(difficulty);
     }
 
     public void setPriorityScore(double priorityScore) {

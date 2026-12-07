@@ -1,6 +1,7 @@
 import jarvis.controller.AssignmentController;
 import jarvis.dao.AssignmentDAO;
 import jarvis.dao.JdbcAssignmentDAO;
+import jarvis.model.Assignment;
 import jarvis.service.AssignmentService;
 import com.sun.net.httpserver.HttpServer;
 
@@ -9,21 +10,36 @@ import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 
 public class Main {
+
+    private static String extractJsonValue(String json, String key) {
+        String pattern = "\"" + key + "\"\\s*:\\s*\"?([^\"},]+)\"?";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(pattern).matcher(json);
+        if (m.find())
+            return m.group(1).trim();
+        return "";
+    }
+
     public static void main(String[] args) throws Exception {
-        // ── Assemble the backend stack ────────────────────────
         AssignmentDAO dao = new JdbcAssignmentDAO();
         AssignmentService service = new AssignmentService(dao);
         AssignmentController ctrl = new AssignmentController(service);
 
-        // ── Initialize built-in HTTP Server on port 8080 ──────
         HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
 
-        // 1. API Route (Connecting Arvind's JS to your Controller)
         server.createContext("/api/assignments", (exchange -> {
             exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
             exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+            exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
+
+            if ("OPTIONS".equals(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(204, -1);
+                return;
+            }
+
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
 
             String method = exchange.getRequestMethod();
             String response = "";
@@ -31,9 +47,68 @@ public class Main {
 
             try {
                 if ("GET".equals(method)) {
-                    response = ctrl.listAssignments().toString();
+                    StringBuilder json = new StringBuilder("[");
+                    List<Assignment> assignments = ctrl.listAssignments();
+                    for (int i = 0; i < assignments.size(); i++) {
+                        var a = assignments.get(i);
+                        json.append(String.format(
+                                "{\"id\":%d, \"subject\":\"%s\", \"title\":\"%s\", \"dueDate\":\"%s\", \"difficultyLevel\":%d, \"priorityScore\":%.4f, \"completed\":%b}",
+                                a.getId(), a.getSubject(), a.getTitle(), a.getDueDate(), a.getDifficultyLevel(),
+                                a.getPriorityScore(), a.isCompleted()));
+                        if (i < assignments.size() - 1)
+                            json.append(",");
+                    }
+                    json.append("]");
+                    response = json.toString();
+
+                } else if ("POST".equals(method)) {
+                    java.io.InputStream is = exchange.getRequestBody();
+                    String jsonPayload = new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+
+                    String subject = extractJsonValue(jsonPayload, "subject");
+                    String title = extractJsonValue(jsonPayload, "title");
+                    String dueDate = extractJsonValue(jsonPayload, "dueDate");
+                    String difficulty = extractJsonValue(jsonPayload, "difficultyLevel");
+                    if (difficulty.isEmpty()) {
+                        difficulty = extractJsonValue(jsonPayload, "difficulty");
+                    }
+
+                    // Passed as Strings as expected by AssignmentController
+                    String result = ctrl.createAssignment(subject, title, dueDate, difficulty);
+
+                    if (result.startsWith("Error:")) {
+                        statusCode = 400;
+                        response = "{\"error\": \"" + result.replace("\"", "\\\"") + "\"}";
+                    } else {
+                        statusCode = 201;
+                        response = "{\"message\": \"" + result.replace("\"", "\\\"") + "\"}";
+                    }
+
+                } else if ("DELETE".equals(method)) {
+                    String path = exchange.getRequestURI().getPath();
+                    String rawId = path.split("/")[3];
+                    // Strip out non-numeric characters like "ASG-" from the URL
+                    int id = Integer.parseInt(rawId.replaceAll("[^0-9]", ""));
+
+                    ctrl.deleteAssignment(id);
+
+                    statusCode = 200;
+                    response = "{\"message\": \"Assignment deleted!\"}";
+
+                } else if ("PATCH".equals(method)) {
+                    String path = exchange.getRequestURI().getPath();
+                    String rawId = path.split("/")[3];
+                    // Strip out non-numeric characters like "ASG-" from the URL
+                    int id = Integer.parseInt(rawId.replaceAll("[^0-9]", ""));
+
+                    ctrl.markCompleted(id);
+
+                    statusCode = 200;
+                    response = "{\"message\": \"Assignment marked complete!\"}";
                 }
+
             } catch (Exception e) {
+                e.printStackTrace();
                 statusCode = 500;
                 response = "{\"error\": \"Internal Server Error\"}";
             }
@@ -44,7 +119,6 @@ public class Main {
             os.close();
         }));
 
-        // 2. Static File Route (Serving Arvind's HTML/CSS/JS)
         server.createContext("/", (exchange -> {
             String path = exchange.getRequestURI().getPath();
             if (path.equals("/"))
@@ -52,7 +126,6 @@ public class Main {
             Path filePath = Paths.get("static" + path);
 
             if (Files.exists(filePath)) {
-                // Explicitly set the MIME type so Chrome allows CSS and JS to run
                 String contentType = "text/plain";
                 if (path.endsWith(".html"))
                     contentType = "text/html";
